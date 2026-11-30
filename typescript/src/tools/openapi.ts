@@ -46,6 +46,28 @@ export class OpenAPIToolOutput extends StringToolOutput {
   }
 }
 
+const COMPONENT_SCHEMAS_PREFIX = "#/components/schemas/";
+
+// The input schema is validated on its own, so `#/components/schemas/X` cannot resolve there.
+// Point such references at `$defs`, where the component schemas are kept; this also keeps a
+// schema that refers to itself valid without inlining it.
+function componentSchemaRefsToDefs<T>(node: T): T {
+  if (Array.isArray(node)) {
+    return node.map(componentSchemaRefsToDefs) as T;
+  }
+  if (node === null || typeof node !== "object") {
+    return node;
+  }
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [
+      key,
+      key === "$ref" && typeof value === "string" && value.startsWith(COMPONENT_SCHEMAS_PREFIX)
+        ? `#/$defs/${value.slice(COMPONENT_SCHEMAS_PREFIX.length)}`
+        : componentSchemaRefsToDefs(value),
+    ]),
+  ) as T;
+}
+
 export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
   public readonly name: string;
   public readonly description: string;
@@ -79,7 +101,9 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
   }
 
   inputSchema(): SchemaObject {
-    return {
+    const schemas = this.openApiSchema.components?.schemas;
+    return componentSchemaRefsToDefs({
+      ...(schemas ? { $defs: schemas } : {}),
       type: "object",
       required: ["path", "method"],
       oneOf: Object.entries(this.openApiSchema.paths).flatMap(([path, pathSpec]: [string, any]) =>
@@ -130,7 +154,7 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
             };
           }),
       ),
-    } as const satisfies SchemaObject;
+    }) satisfies SchemaObject;
   }
 
   public readonly emitter: ToolEmitter<Record<string, any>, OpenAPIToolOutput, OpenAPIEvents>;
