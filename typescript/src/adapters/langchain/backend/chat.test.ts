@@ -8,7 +8,7 @@ import { ChatModelOutput } from "@/backend/chat.js";
 import { UserMessage } from "@/backend/message.js";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { AIMessageChunk } from "@langchain/core/messages";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const finishReasonFor = (response_metadata: Record<string, unknown>) => {
   const model = new LangChainChatModel(new FakeListChatModel({ responses: ["hi"] }));
@@ -57,5 +57,36 @@ describe("LangChain chat adapter finish reason", () => {
       prepare(new AIMessageChunk({ content: "", response_metadata: {} })),
     ];
     expect(ChatModelOutput.fromChunks(chunks).finishReason).toBe("length");
+  });
+});
+
+describe("LangChainChatModel stop sequences", () => {
+  const stopFor = async (
+    stream: boolean,
+    modelStop: string[] | undefined,
+    callStop: string[] | undefined,
+  ) => {
+    // bindTools() copies the LangChain model, so spy on the class.
+    const generate = vi.spyOn(
+      FakeListChatModel.prototype,
+      stream ? "_streamResponseChunks" : "_generate",
+    );
+    try {
+      const lcModel = new FakeListChatModel({ responses: ["hi"] });
+      const model = new LangChainChatModel(lcModel, { stopSequences: modelStop });
+      await model.create({ messages: [new UserMessage("x")], stream, stopSequences: callStop });
+      return generate.mock.calls[0][1]?.stop;
+    } finally {
+      generate.mockRestore();
+    }
+  };
+
+  it.each([false, true])("falls back to the model-level stop sequences (stream: %s)", async (s) => {
+    expect(await stopFor(s, ["END"], undefined)).toEqual(["END"]);
+  });
+
+  it.each([false, true])("prefers the stop sequences of the call (stream: %s)", async (s) => {
+    expect(await stopFor(s, ["END"], ["STOP"])).toEqual(["STOP"]);
+    expect(await stopFor(s, undefined, ["STOP"])).toEqual(["STOP"]);
   });
 });

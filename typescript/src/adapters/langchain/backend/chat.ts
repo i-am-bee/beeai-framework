@@ -113,7 +113,8 @@ export class LangChainChatModel extends ChatModel {
 
     const options: BaseChatModelCallOptions = {
       runId: run.runId,
-      stop: input.stopSequences,
+      // A call that sets no stop sequences uses the ones set on this model.
+      stop: input.stopSequences ?? this.parameters.stopSequences,
       signal: run.signal,
       tool_choice: input.toolChoice,
     };
