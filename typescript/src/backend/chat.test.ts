@@ -11,6 +11,7 @@ import { Serializer } from "@/serializer/serializer.js";
 import { UnconstrainedCache } from "@/cache/unconstrainedCache.js";
 import { NullCache } from "@/cache/nullCache.js";
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 class TestChatModel extends ChatModel {
   modelId = "test";
@@ -63,6 +64,31 @@ describe("ChatModel caching", () => {
     } finally {
       serializeSpy.mockRestore();
     }
+  });
+
+  it("does not share cache entries between different response formats", async () => {
+    const model = new TestChatModel();
+    model.cache = new UnconstrainedCache();
+    const createSpy = vi.spyOn(model, "_create");
+    const messages = [new UserMessage("Hello")];
+
+    await model.create({ messages, responseFormat: z.object({ answer: z.string() }) });
+    await model.create({ messages, responseFormat: z.object({ count: z.number() }) });
+    expect(createSpy).toHaveBeenCalledTimes(2);
+
+    await model.create({ messages, responseFormat: z.object({ answer: z.string() }) });
+    expect(createSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("caches a response format with refinements", async () => {
+    const model = new TestChatModel();
+    model.cache = new UnconstrainedCache();
+    const createSpy = vi.spyOn(model, "_create");
+    const responseFormat = () => z.object({ answer: z.string() }).refine((value) => value.answer);
+
+    await model.create({ messages: [new UserMessage("Hello")], responseFormat: responseFormat() });
+    await model.create({ messages: [new UserMessage("Hello")], responseFormat: responseFormat() });
+    expect(createSpy).toHaveBeenCalledTimes(1);
   });
 });
 
