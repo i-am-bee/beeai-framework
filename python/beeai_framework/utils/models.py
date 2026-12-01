@@ -145,8 +145,12 @@ class JSONSchemaModel(ABC, BaseModel):
 
                 if len(target_types) == 1:
                     return create_field(param_name, remap_key(param, source="anyOf", target="type"), required)
-                else:
-                    return Union[*target_types], target_field  # type: ignore
+
+                union_type = Union[*target_types]  # type: ignore
+                if param_name not in required and default is None:
+                    # An optional property without a default falls back to None, like the other types below.
+                    union_type = Optional[union_type]  # noqa: UP007
+                return union_type, target_field
 
             else:
                 enum = param.get("enum")
