@@ -115,7 +115,11 @@ class JSONSchemaModel(ABC, BaseModel):
 
         fields: dict[str, tuple[type, FieldInfo]] = {}
 
-        def create_field(param_name: str, param: dict[str, Any], required: set[str]) -> tuple[type, Any]:
+        def create_field(param_name: str, param: dict[str, Any] | bool, required: set[str]) -> tuple[type, Any]:
+            if isinstance(param, bool):
+                # JSON Schema allows `true` (any value, like `{}`) and `false` as subschemas.
+                # The Go MCP SDK emits `true` for fields of type `any`.
+                param = {} if param else {"not": {}}
             any_of = param.get("anyOf")
             one_of = param.get("oneOf")
             default = param.get("default")
