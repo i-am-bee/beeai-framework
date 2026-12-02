@@ -16,28 +16,28 @@ from beeai_framework.utils import AbortSignal
 
 
 async def deepseek_from_name() -> None:
-    llm = ChatModel.from_name("deepseek:deepseek-chat")
+    llm = ChatModel.from_name("deepseek:deepseek-flash")
     user_message = UserMessage("what states are part of New England?")
     response = await llm.run([user_message])
     print(response.get_text_content())
 
 
 async def deepseek_sync() -> None:
-    llm = DeepseekChatModel("deepseek-chat")
+    llm = DeepseekChatModel("deepseek-flash")
     user_message = UserMessage("what is the capital of Massachusetts?")
     response = await llm.run([user_message])
     print(response.get_text_content())
 
 
 async def deepseek_stream() -> None:
-    llm = DeepseekChatModel("deepseek-chat")
+    llm = DeepseekChatModel("deepseek-flash")
     user_message = UserMessage("How many islands make up the country of Cape Verde?")
     response = await llm.run([user_message], stream=True)
     print(response.get_text_content())
 
 
 async def deepseek_stream_abort() -> None:
-    llm = DeepseekChatModel("deepseek-chat")
+    llm = DeepseekChatModel("deepseek-flash")
     user_message = UserMessage("What is the smallest of the Cape Verde islands?")
 
     try:
@@ -55,14 +55,14 @@ async def deepseek_structure() -> None:
     class TestSchema(BaseModel):
         answer: str = Field(description="your final answer")
 
-    llm = DeepseekChatModel("deepseek-chat")
+    llm = DeepseekChatModel("deepseek-flash")
     user_message = UserMessage("How many islands make up the country of Cape Verde?")
     response = await llm.run([user_message], response_format=TestSchema)
     print(response.output_structured)
 
 
 async def deepseek_stream_parser() -> None:
-    llm = DeepseekChatModel("deepseek-chat")
+    llm = DeepseekChatModel("deepseek-flash")
 
     parser = LinePrefixParser(
         nodes={
