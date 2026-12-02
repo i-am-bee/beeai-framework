@@ -143,6 +143,29 @@ describe("CustomTool", () => {
     ).rejects.toThrow('Tool "test" has occurred an error!');
   });
 
+  it("should ignore a trailing slash in the code interpreter URL", async () => {
+    mocks.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          tool_name: "test",
+          tool_description: "A test tool",
+          tool_input_schema_json: JSON.stringify({ type: "object", properties: {} }),
+        }),
+    });
+
+    const customTool = await CustomTool.fromSourceCode({ url: "http://localhost/" }, "source code");
+    expect(mocks.fetch.mock.lastCall?.[0]).toBe("http://localhost/v1/parse-custom-tool");
+
+    mocks.fetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ tool_output_json: "null" }),
+    });
+
+    await customTool.run({}, { signal: new AbortController().signal });
+    expect(mocks.fetch.mock.lastCall?.[0]).toBe("http://localhost/v1/execute-custom-tool");
+  });
+
   it("should handle HTTP error responses", async () => {
     mocks.fetch.mockResolvedValueOnce({
       ok: false,

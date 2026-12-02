@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { PythonTool } from "@/tools/python/python.js";
 import { verifyDeserialization } from "@tests/e2e/utils.js";
 import { LocalPythonStorage } from "@/tools/python/storage.js";
@@ -53,6 +53,26 @@ describe("PythonTool", () => {
         inputFiles: ["bogus_file.txt"],
       }),
     ).rejects.toThrow("The received tool input does not match the expected schema.");
+  });
+
+  it("Ignores a trailing slash in the code interpreter URL", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ stdout: "", stderr: "", exit_code: 0, files: {} }),
+    } as Response);
+    try {
+      const tool = new PythonTool({
+        codeInterpreter: { url: "http://localhost:50081/" },
+        storage: new LocalPythonStorage({
+          interpreterWorkingDir: "/tmp/code-interpreter-storage",
+          localWorkingDir: "./test_dir/",
+        }),
+      });
+      await tool.run({ language: "python", code: "pass" });
+      expect(fetchMock.mock.lastCall?.[0]).toBe("http://localhost:50081/v1/execute");
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it("serializes", async () => {

@@ -76,7 +76,7 @@ Do not use this tool multiple times in a row, always write the full code you wan
 
     def __init__(self, code_interpreter_url: str, storage: PythonStorage, preprocess: PreProcess | None = None) -> None:
         super().__init__()
-        self._code_interpreter_url = code_interpreter_url
+        self._code_interpreter_url = code_interpreter_url.rstrip("/")
         self._storage = storage
         self._preprocess = preprocess
 

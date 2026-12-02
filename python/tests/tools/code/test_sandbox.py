@@ -26,3 +26,28 @@ async def test_sandbox_error_messages_joined_correctly() -> None:
         )
 
     assert "SyntaxError on line 1\nMissing return statement" in str(exc_info.value)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["http://fake-url", "http://fake-url/"])
+async def test_sandbox_urls_ignore_trailing_slash(url: str) -> None:
+    with patch(
+        "beeai_framework.tools.code.sandbox.PythonTool.call_code_interpreter",
+        new_callable=AsyncMock,
+        return_value={
+            "tool_name": "test",
+            "tool_description": "A test tool",
+            "tool_input_schema_json": '{"type": "object", "properties": {}}',
+        },
+    ) as call_code_interpreter:
+        tool = await SandboxTool.from_source_code(url=url, source_code="def test() -> None: ...")
+    assert call_code_interpreter.call_args.args[0] == "http://fake-url/v1/parse-custom-tool"
+
+    with patch(
+        "beeai_framework.tools.code.sandbox.PythonTool.call_code_interpreter",
+        new_callable=AsyncMock,
+        return_value={"tool_output_json": "null"},
+    ) as call_code_interpreter:
+        await tool.run({})
+    assert call_code_interpreter.call_args.args[0] == "http://fake-url/v1/execute-custom-tool"

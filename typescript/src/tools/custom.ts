@@ -75,7 +75,7 @@ export class CustomTool extends Tool<StringToolOutput, CustomToolOptions, Custom
   ) {
     try {
       const result = await callCodeInterpreter({
-        url: `${this.options.codeInterpreter.url}/v1/execute-custom-tool`,
+        url: `${this.options.codeInterpreter.url.replace(/\/+$/, "")}/v1/execute-custom-tool`,
         body: {
           tool_source_code: this.options.sourceCode,
           tool_input_json: JSON.stringify(input),
@@ -108,7 +108,7 @@ export class CustomTool extends Tool<StringToolOutput, CustomToolOptions, Custom
   ) {
     try {
       const result = await callCodeInterpreter({
-        url: `${codeInterpreter.url}/v1/parse-custom-tool`,
+        url: `${codeInterpreter.url.replace(/\/+$/, "")}/v1/parse-custom-tool`,
         body: {
           tool_source_code: sourceCode,
         },
