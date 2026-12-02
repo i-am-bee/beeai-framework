@@ -22,10 +22,10 @@ class FileBackend(Protocol):
 
 
 class LocalFileBackend(FileBackend):
-    """Reads / writes from the local filesystem. Path must be absolute."""
+    """Reads / writes UTF-8 text on the local filesystem. Path must be absolute."""
 
     async def read_text(self, path: str, *, line: int | None = None, limit: int | None = None) -> str:
-        content = Path(path).read_text()
+        content = Path(path).read_text(encoding="utf-8")
         if line is None and limit is None:
             return content
         lines = content.splitlines(keepends=True)
@@ -34,7 +34,7 @@ class LocalFileBackend(FileBackend):
         return "".join(lines[start:end])
 
     async def write_text(self, path: str, content: str) -> None:
-        Path(path).write_text(content)
+        Path(path).write_text(content, encoding="utf-8")
 
 
 _storage: ContextVar[FileBackend] = ContextVar("file_backend")
