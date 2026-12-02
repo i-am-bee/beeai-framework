@@ -25,6 +25,7 @@ ProviderName = Literal[
     "qwen",
     "minimax",
     "nvidia",
+    "assetfeed",
 ]
 ProviderHumanName = Literal[
     "BeeAI",
@@ -46,6 +47,7 @@ ProviderHumanName = Literal[
     "Qwen",
     "MiniMax",
     "NVIDIA",
+    "AssetFeed",
 ]
 
 ModelTypes = Literal["embedding", "chat"]
@@ -98,4 +100,5 @@ BackendProviders = {
     "Qwen": ProviderDef(name="Qwen", module="qwen", aliases=["qwen", "dashscope"]),
     "MiniMax": ProviderDef(name="MiniMax", module="minimax", aliases=["minimax"]),
     "NVIDIA": ProviderDef(name="NVIDIA", module="nvidia", aliases=["nvidia"]),
+    "AssetFeed": ProviderDef(name="AssetFeed", module="assetfeed", aliases=["assetfeed"]),
 }

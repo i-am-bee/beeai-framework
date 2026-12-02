@@ -39,6 +39,7 @@ The following table depicts supported providers. Each provider requires specific
 | Transformers   |  ✅  | ✅        | TRANSFORMERS_CHAT_MODEL<br/>HF_TOKEN|
 | MiniMax        |  ✅  | ❌        | MINIMAX_CHAT_MODEL<br/>**MINIMAX_API_KEY**<br/>MINIMAX_API_BASE<br/>MINIMAX_API_REGION<br/>MINIMAX_API_HEADERS |
 | NVIDIA         |  ✅  | ❌        | NVIDIA_CHAT_MODEL<br/>**NVIDIA_API_KEY**<br/>NVIDIA_API_BASE<br/>NVIDIA_API_HEADERS |
+| AssetFeed      |  ❌  | ✅        | ASSETFEED_EMBEDDING_MODEL<br/>**ASSETFEED_API_KEY**<br/>ASSETFEED_API_BASE<br/>ASSETFEED_API_HEADERS |
 
 <Tip>
 If you don't see your provider raise an issue [here](https://github.com/i-am-bee/beeai-framework/issues).
@@ -54,6 +55,10 @@ or [TypeScript](https://github.com/i-am-bee/beeai-framework/blob/main/typescript
 	MiniMax defaults to `MiniMax-M3`; `MiniMax-M3.1-Flash` is also available by explicit model ID. Explicit model IDs and `MINIMAX_CHAT_MODEL` overrides, including legacy and custom IDs, are preserved.
 
 	MiniMax serves the same API from two regional gateways. Select one with `MINIMAX_API_REGION` (or the `region` option): `global` (default, `https://api.minimax.io/v1`) or `cn` (`https://api.minimaxi.com/v1`). An explicit `MINIMAX_API_BASE` / `base_url` always takes precedence, so you no longer have to look up and type the regional URL by hand.
+</Note>
+
+<Note>
+	AssetFeed provides embeddings only, in Python. It defaults to `assetfeed/assetfeed-embed-v1` (see [AssetFeed embeddings](https://assetfeed.com/models/embeddings)), which returns 256, 512 or 1024 dimensions; pass `settings={"dimensions": ...}` to choose. Inputs are sent in batches of up to 64.
 </Note>
 
 <Note>
