@@ -151,7 +151,8 @@ Do not use this tool multiple times in a row, always write the full code you wan
     @staticmethod
     async def call_code_interpreter(url: str, body: dict[str, Any]) -> Any:
         try:
-            async with httpx.AsyncClient() as client:
+            # Running the code can take far longer than httpx's default 5-second read timeout.
+            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None)) as client:
                 response = await client.post(
                     url, headers={"Accept": "application/json", "Content-Type": "application/json"}, json=body
                 )
