@@ -32,9 +32,14 @@ class OllamaEmbeddingModel(LiteLLMEmbeddingModel):
 
         self._assert_setting_value("api_key", api_key, envs=["OLLAMA_API_KEY"], fallback="ollama")
         self._assert_setting_value(
-            "api_base", base_url, envs=["OLLAMA_API_BASE"], fallback="http://localhost:11434", aliases=["base_url"]
+            "api_base",
+            base_url,
+            envs=["OLLAMA_API_BASE", "OLLAMA_BASE_URL"],
+            fallback="http://localhost:11434",
+            aliases=["base_url"],
         )
-        self._settings["api_base"] = self._settings["api_base"].rstrip("/")
+        # The TypeScript Ollama provider expects OLLAMA_BASE_URL to end in /api; accept that form too.
+        self._settings["api_base"] = self._settings["api_base"].rstrip("/").removesuffix("/api")
         if not self._settings["api_base"].endswith("/v1"):
             self._settings["api_base"] += "/v1"
 
