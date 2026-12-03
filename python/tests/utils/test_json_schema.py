@@ -633,3 +633,30 @@ def test_property_names_pydantic_reserves_are_aliased() -> None:
     assert "_id" in model.model_json_schema()["properties"]
     with pytest.raises(ValidationError):
         model.model_validate({})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+def test_optional_union_property_can_be_omitted(keyword: str) -> None:
+    # Zod's z.union([...]).optional() and OpenAPI-derived tools (Notion's API-post-search `sort`) emit this shape.
+    schema = {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "sort": {
+                keyword: [
+                    {"type": "object", "properties": {"direction": {"type": "string"}}},
+                    {"type": "string"},
+                ]
+            },
+        },
+        "required": ["query"],
+    }
+    model = JSONSchemaModel.create("search", schema)
+
+    instance = model.model_validate({"query": "x"})
+    assert instance.model_dump(exclude_unset=True) == {"query": "x"}
+    # pyrefly: ignore [missing-attribute]
+    assert model.model_validate({"query": "x", "sort": "asc"}).sort == "asc"
+    # pyrefly: ignore [missing-attribute]
+    assert model.model_validate({"query": "x", "sort": {"direction": "asc"}}).sort.direction == "asc"
