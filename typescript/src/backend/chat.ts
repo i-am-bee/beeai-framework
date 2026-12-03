@@ -33,6 +33,7 @@ import {
   EmptyChatModelResponseError,
 } from "@/backend/errors.js";
 import { z, ZodSchema, ZodType } from "zod";
+import { zodToJsonSchema } from "zod-to-json-schema";
 import {
   createSchemaValidator,
   parseBrokenJson,
@@ -511,6 +512,11 @@ Validation Errors: {{errors}}`,
 
     const key = ObjectHashKeyFn({
       ...input,
+      // A zod schema hashes by the source code of its shape function, which is the same for every
+      // object schema, so compare response formats by their JSON Schema instead.
+      ...(input.responseFormat instanceof ZodType && {
+        responseFormat: zodToJsonSchema(input.responseFormat),
+      }),
       messages: await Serializer.serialize(messages.map((msg) => msg.toPlain())),
       tools: await Serializer.serialize(tools),
     });
