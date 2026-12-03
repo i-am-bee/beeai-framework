@@ -211,7 +211,11 @@ class JSONSchemaModel(ABC, BaseModel):
         properties = schema.get("properties", {})
         # pyrefly: ignore [bad-keyword-argument, no-matching-overload]
         updated_config = ConfigDict(**cls.model_config, title=schema.get("title", None))
-        updated_config["extra"] = "allow" if schema.get("additionalProperties") else "forbid"
+        additional_properties = schema.get("additionalProperties")
+        # `true` and any schema (including `{}`, which accepts every value) allow extra keys.
+        updated_config["extra"] = (
+            "allow" if additional_properties is True or isinstance(additional_properties, dict) else "forbid"
+        )
         updated_config["arbitrary_types_allowed"] = True
 
         if not properties and schema.get("type") != "object":
