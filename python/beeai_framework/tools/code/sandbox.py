@@ -67,7 +67,7 @@ class SandboxTool(Tool[BaseModel, SandboxToolOptions, StringToolOutput]):
     ) -> StringToolOutput:
         try:
             result = await PythonTool.call_code_interpreter(
-                f"{self._tool_options.code_interpreter_url}/v1/execute-custom-tool",
+                f"{self._tool_options.code_interpreter_url.rstrip('/')}/v1/execute-custom-tool",
                 {
                     "tool_source_code": self._tool_options.source_code,
                     "tool_input_json": tool_input.model_dump_json()
@@ -88,7 +88,7 @@ class SandboxTool(Tool[BaseModel, SandboxToolOptions, StringToolOutput]):
     async def from_source_code(cls, /, url: str, source_code: str, env: dict[str, Any] | None = None) -> Self:
         try:
             result = await PythonTool.call_code_interpreter(
-                f"{url}/v1/parse-custom-tool", {"tool_source_code": source_code}
+                f"{url.rstrip('/')}/v1/parse-custom-tool", {"tool_source_code": source_code}
             )
 
             if result.get("error_messages"):

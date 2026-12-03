@@ -108,3 +108,19 @@ with open('file1.txt', 'w') as f:
         )
     assert result.stdout
     assert "4" in result.stdout
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["http://localhost:50081", "http://localhost:50081/"])
+async def test_execute_url_ignores_trailing_slash(test_dirs: tuple[str, str], url: str) -> None:
+    tool = PythonTool(
+        code_interpreter_url=url,
+        storage=LocalPythonStorage(local_working_dir=test_dirs[0], interpreter_working_dir=test_dirs[1]),
+    )
+    with patch(
+        "beeai_framework.tools.code.PythonTool.call_code_interpreter",
+        return_value={"stdout": "", "stderr": "", "exit_code": 0, "files": {}},
+    ) as call:
+        await tool.run({"language": "python", "code": "pass", "input_files": []})
+    assert call.call_args.kwargs["url"] == "http://localhost:50081/v1/execute"

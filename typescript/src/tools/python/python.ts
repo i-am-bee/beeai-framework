@@ -136,7 +136,7 @@ export class PythonTool extends Tool<PythonToolOutput, PythonToolOptions> {
     const prefix = "/workspace/";
 
     const result = await callCodeInterpreter({
-      url: `${this.options.codeInterpreter.url}/v1/execute`,
+      url: `${this.options.codeInterpreter.url.replace(/\/+$/, "")}/v1/execute`,
       body: {
         source_code: await getSourceCode(),
         files: Object.fromEntries(
