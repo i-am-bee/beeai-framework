@@ -28,7 +28,7 @@ class DeepseekChatModel(LiteLLMChatModel):
         **kwargs: Unpack[ChatModelKwargs],
     ) -> None:
         super().__init__(
-            # `deepseek-chat` and `deepseek-reasoner` were discontinued on 2026-07-24
+            # `deepseek-chat` and `deepseek-reasoner` were scheduled to be discontinued on 2026-07-24
             # https://api-docs.deepseek.com/updates
             model_id if model_id else os.getenv("DEEPSEEK_CHAT_MODEL", "deepseek-flash"),
             provider_id="deepseek",
