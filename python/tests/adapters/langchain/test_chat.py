@@ -270,3 +270,38 @@ async def test_stream_adds_up_usage_across_chunks() -> None:
     assert output.usage.prompt_tokens == 10
     assert output.usage.completion_tokens == 3
     assert output.usage.total_tokens == 13
+
+
+class _ChunkStreamingFakeChatModel(GenericFakeChatModel):
+    chunks: list[AIMessageChunk]
+
+    async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        for chunk in self.chunks:
+            yield ChatGenerationChunk(message=chunk)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_does_not_mutate_langchain_response_metadata() -> None:
+    chunks = [
+        AIMessageChunk(content="Hello", id="msg_1", response_metadata={"model_name": "example"}),
+        AIMessageChunk(content=" world", id="msg_1", response_metadata={"finish_reason": "stop"}),
+    ]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("Hi")], stream=True)
+
+    assert output.get_text_content() == "Hello world"
+    assert output.finish_reason == "stop"
+    assert [chunk.response_metadata for chunk in chunks] == [{"model_name": "example"}, {"finish_reason": "stop"}]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_keeps_the_first_chunks_provider_id() -> None:
+    chunks = [AIMessageChunk(content="", id="msg_1"), AIMessageChunk(content="Hello")]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("Hi")], stream=True)
+
+    assert [(message.id, message.text) for message in output.output] == [("msg_1", "Hello")]

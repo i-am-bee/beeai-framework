@@ -70,11 +70,12 @@ def to_beeai_message_content(
 def to_beeai_messages(messages: list[LCBaseMessage]) -> list[AnyMessage]:
     output_messages: list[AnyMessage] = []
     for message in messages:
+        meta = dict(message.response_metadata)
         content = remove_falsy([to_beeai_message_content(content) for content in cast_list(message.content)])  # type: ignore
 
         if isinstance(message, LCUserMessage):
             # pyrefly: ignore [bad-argument-type]
-            output_messages.append(UserMessage(content, message.response_metadata, id=message.id))
+            output_messages.append(UserMessage(content, meta, id=message.id))
         elif isinstance(message, LCAIMessage):
             output_messages.append(
                 AssistantMessage(
@@ -90,23 +91,23 @@ def to_beeai_messages(messages: list[LCBaseMessage]) -> list[AnyMessage]:
                             for tool_call in message.tool_calls
                         ],
                     ],
-                    message.response_metadata,
+                    meta,
                     id=message.id,
                 )
             )
         elif isinstance(message, LCSystemMessage):
             # pyrefly: ignore [bad-argument-type]
-            output_messages.append(SystemMessage(content, message.response_metadata, id=message.id))
+            output_messages.append(SystemMessage(content, meta, id=message.id))
         elif isinstance(message, LCToolMessage):
             output_messages.append(
                 ToolMessage(
                     MessageToolResultContent(
                         result=message.text() or to_json(message.artifact),
-                        tool_name=message.response_metadata.get("tool_name") or "",
+                        tool_name=meta.get("tool_name") or "",
                         tool_call_id=message.tool_call_id,
                     ),
                     id=message.id,
-                    meta=message.response_metadata,
+                    meta=meta,
                 )
             )
         else:

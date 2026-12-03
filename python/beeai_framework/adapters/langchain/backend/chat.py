@@ -29,11 +29,18 @@ class LCModelResponse(TypedDict):
 async def _to_stream_responses(chunks: AsyncIterator[BaseMessage]) -> AsyncIterator[LCModelResponse]:
     # LangChain reports usage as per-chunk deltas, so pass on the running total.
     usage: UsageMetadata | None = None
+    message_id: str | None = None
     async for chunk in chunks:
+        # Keep the ID from the first identified chunk. LangChain assigns a run
+        # ID to later chunks that omit the provider's message ID.
+        if message_id is None:
+            message_id = chunk.id
+
+        updates: dict[str, Any] = {"id": message_id}
         if isinstance(chunk, AIMessage) and chunk.usage_metadata:
             usage = add_usage(usage, chunk.usage_metadata)
-            chunk = chunk.model_copy(update={"usage_metadata": usage})
-        yield LCModelResponse(output=chunk, output_structured=None)
+            updates["usage_metadata"] = usage
+        yield LCModelResponse(output=chunk.model_copy(update=updates), output_structured=None)
 
 
 class LangChainChatModel(ChatModel):
