@@ -51,7 +51,7 @@ export class WatsonxChatModel extends ChatModel {
   }
 
   constructor(
-    public readonly modelId = getEnv("WATSONX_CHAT_MODEL", "ibm/granite-3-8b-instruct"),
+    public readonly modelId = getEnv("WATSONX_CHAT_MODEL", "ibm/granite-4-h-small"),
     client?: WatsonxClient | WatsonxClientSettings,
   ) {
     super();

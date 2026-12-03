@@ -4,7 +4,7 @@ import { RequirementAgent } from "beeai-framework/agents/requirement/agent";
 import { ChatModel } from "beeai-framework/backend/chat";
 
 const agent = new RequirementAgent({
-  llm: await ChatModel.fromName("watsonx:ibm/granite-3-3-8b-instruct", { stream: true }),
+  llm: await ChatModel.fromName("watsonx:ibm/granite-4-h-small", { stream: true }),
 });
 
 await agent

@@ -45,7 +45,7 @@ class TestWatsonxChatModel:
     @pytest.mark.unit
     def test_default_model_id(self) -> None:
         model = WatsonxChatModel(project_id="test-project")
-        assert model.model_id == "ibm/granite-3-3-8b-instruct"
+        assert model.model_id == "ibm/granite-4-h-small"
 
     @pytest.mark.unit
     def test_model_id_from_env(self, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -2,7 +2,7 @@ import "dotenv/config";
 import { UserMessage } from "beeai-framework/backend/message";
 import { WatsonxChatModel } from "beeai-framework/adapters/watsonx/backend/chat";
 
-const chatLLM = new WatsonxChatModel("ibm/granite-3-3-8b-instruct");
+const chatLLM = new WatsonxChatModel("ibm/granite-4-h-small");
 
 // Log every request
 chatLLM.emitter.match("*", async (data, event) => {

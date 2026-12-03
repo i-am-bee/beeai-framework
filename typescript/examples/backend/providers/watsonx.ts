@@ -7,7 +7,7 @@ import { z } from "zod";
 import { OpenMeteoTool } from "beeai-framework/tools/weather/openMeteo";
 
 const llm = new WatsonxChatModel(
-  "ibm/granite-3-3-8b-instruct",
+  "ibm/granite-4-h-small",
   {},
   // {
   //   apiKey: "WATSONX_API_KEY",
@@ -26,7 +26,7 @@ llm.config({
 });
 
 async function watsonxFromName() {
-  const watsonxLLM = await ChatModel.fromName("watsonx:ibm/granite-3-3-8b-instruct");
+  const watsonxLLM = await ChatModel.fromName("watsonx:ibm/granite-4-h-small");
   const response = await watsonxLLM.create({
     messages: [new UserMessage("what states are part of New England?")],
   });
@@ -34,7 +34,7 @@ async function watsonxFromName() {
 }
 
 async function watsonxCustomMessage() {
-  const watsonxLLM = await ChatModel.fromName("watsonx:ibm/granite-3-3-8b-instruct");
+  const watsonxLLM = await ChatModel.fromName("watsonx:ibm/granite-4-h-small");
   const response = await watsonxLLM.create({
     messages: [
       new UserMessage(
