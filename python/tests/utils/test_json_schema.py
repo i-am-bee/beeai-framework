@@ -744,3 +744,25 @@ def test_optional_union_property_can_be_omitted(keyword: str) -> None:
     assert model.model_validate({"query": "x", "sort": "asc"}).sort == "asc"
     # pyrefly: ignore [missing-attribute]
     assert model.model_validate({"query": "x", "sort": {"direction": "asc"}}).sort.direction == "asc"
+
+
+@pytest.mark.unit
+def test_boolean_subschemas_accept_any_value() -> None:
+    # The Go MCP SDK (google/jsonschema-go) marshals the schema of an `any` field as `true`.
+    model = JSONSchemaModel.create(
+        "set_value",
+        {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string"},
+                "value": True,
+                "tags": {"type": ["null", "array"], "items": True},
+            },
+            "required": ["key", "value"],
+            "additionalProperties": False,
+        },
+    )
+
+    data = {"key": "k", "value": {"a": [1, 2]}, "tags": ["x", 3]}
+    assert model.model_validate(data).model_dump() == data
+    assert model.model_fields["value"].annotation is Any
