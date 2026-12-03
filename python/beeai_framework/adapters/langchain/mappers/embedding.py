@@ -24,8 +24,7 @@ class LangChainBeeAIEmbeddingModel(LCEmbeddingModel):
         self._batch_size = batch_size
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        embedding_res: EmbeddingModelOutput = run_sync(self._embedding_model.create(values=texts))
-        return embedding_res.embeddings
+        return run_sync(self.aembed_documents(texts))
 
     async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
         results = []
