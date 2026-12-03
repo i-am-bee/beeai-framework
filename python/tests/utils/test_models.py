@@ -54,3 +54,40 @@ def test_json_schema_model_recursive_schema() -> None:
     items = json_schema["properties"]["root"]["properties"]["children"]["items"]
     assert items["type"] == "object"
     assert items["additionalProperties"] is True
+
+
+# Patterns emitted by Zod 4 (`z.hostname()`, `z.iso.duration()`) for MCP tools written with the TypeScript SDK.
+ZOD_HOSTNAME = (
+    r"^(?=.{1,253}\.?$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+    r"(?:\.[a-zA-Z0-9](?:[-0-9a-zA-Z]{0,61}[0-9a-zA-Z])?)*\.?$"
+)
+ZOD_DURATION = r"^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("property_schema", "valid", "invalid"),
+    [
+        ({"type": "string", "pattern": ZOD_HOSTNAME}, "example.com", "-bad-.com"),
+        ({"type": "string", "pattern": ZOD_DURATION}, "P1DT2H", "P"),
+        ({"type": ["string", "null"], "pattern": ZOD_HOSTNAME}, "example.com", "-bad-.com"),
+    ],
+    ids=["hostname", "duration", "type-list"],
+)
+def test_json_schema_model_look_around_pattern(property_schema: dict[str, Any], valid: str, invalid: str) -> None:
+    model = JSONSchemaModel.create("Input", {"type": "object", "properties": {"value": property_schema}})
+
+    assert model.model_validate({"value": valid}).model_dump() == {"value": valid}
+    with pytest.raises(ValidationError):
+        model.model_validate({"value": invalid})
+
+
+@pytest.mark.unit
+def test_json_schema_model_skips_pattern_no_engine_supports() -> None:
+    # Look-around plus a Unicode property escape: Rust rejects the former, Python's `re` the latter.
+    pattern = r"^(?=.*\p{L})\p{L}+$"
+    model = JSONSchemaModel.create(
+        "Input", {"type": "object", "properties": {"value": {"type": "string", "pattern": pattern}}}
+    )
+
+    assert model.model_validate({"value": "abc"}).model_dump() == {"value": "abc"}

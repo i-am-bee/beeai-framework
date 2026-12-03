@@ -3,6 +3,8 @@
 
 import contextlib
 import copy
+import functools
+import re
 from abc import ABC
 from collections.abc import Generator, Sequence
 from contextlib import suppress
@@ -11,7 +13,7 @@ from typing import Annotated, Any, Generic, Literal, Optional, Self, TypeGuard, 
 from pydantic import BaseModel, ConfigDict, Field, GetJsonSchemaHandler, RootModel, ValidationError, create_model
 from pydantic.fields import FieldInfo
 from pydantic.json_schema import JsonSchemaValue
-from pydantic_core import CoreSchema, SchemaValidator
+from pydantic_core import CoreSchema, SchemaError, SchemaValidator, core_schema
 
 from beeai_framework.utils.dicts import remap_key
 from beeai_framework.utils.schema import simplify_json_schema
@@ -46,6 +48,24 @@ def _cut_recursive_refs(schema: dict[str, Any]) -> None:
 
     if defs:
         schema.update(cut(schema))
+
+
+@functools.cache
+def _to_pattern(pattern: str | None) -> str | re.Pattern[str] | None:
+    """Returns a pattern Pydantic can compile.
+
+    JSON Schema patterns use the ECMA-262 dialect, which has look-around (Zod emits it for hostnames and ISO
+    durations). Pydantic's default Rust engine rejects look-around, so such a pattern is compiled with Python's
+    `re` instead; a pattern neither engine accepts is skipped rather than failing the whole schema.
+    """
+    if pattern is None:
+        return None
+    with suppress(SchemaError):
+        SchemaValidator(core_schema.str_schema(pattern=pattern))
+        return pattern
+    with suppress(re.error):
+        return re.compile(pattern)
+    return None
 
 
 def to_model(cls: type[T], obj: ModelLike[T]) -> T:
@@ -135,7 +155,7 @@ class JSONSchemaModel(ABC, BaseModel):
             target_field = Field(
                 description=param.get("description"),
                 default=field_default,
-                pattern=None if scoped else param.get("pattern"),
+                pattern=None if scoped else _to_pattern(param.get("pattern")),
                 ge=None if scoped else param.get("minimum"),
                 le=None if scoped else param.get("maximum"),
             )
@@ -175,7 +195,7 @@ class JSONSchemaModel(ABC, BaseModel):
                         tmp_name = f"{param_name}_{idx}"
                         variant = create_field(tmp_name, {**unscoped, "type": t}, {tmp_name})[0]
                         constraints = (
-                            {"pattern": param.get("pattern")}
+                            {"pattern": _to_pattern(param.get("pattern"))}
                             if t == "string"
                             else {"ge": param.get("minimum"), "le": param.get("maximum")}
                             if t in ("integer", "number")
