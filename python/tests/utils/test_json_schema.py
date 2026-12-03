@@ -222,6 +222,30 @@ def test_empty_object_schema(additional_properties: bool) -> None:
 
 
 @pytest.mark.unit
+def test_open_object_with_empty_additional_properties_schema() -> None:
+    # `additionalProperties: {}` allows any extra key (e.g. zod 4 output for `z.record(z.string(), z.any())`)
+    schema = {
+        "type": "object",
+        "properties": {
+            "handle": {
+                "type": "object",
+                "propertyNames": {"type": "string"},
+                "additionalProperties": {},
+            }
+        },
+        "required": ["handle"],
+        "additionalProperties": False,
+    }
+
+    model = JSONSchemaModel.create("test_open_object", schema)
+    value = {"handle": {"id": "abc", "kind": 1}}
+    assert model.model_validate(value).model_dump() == value
+
+    with pytest.raises(ValidationError):
+        model.model_validate({**value, "unknown": True})
+
+
+@pytest.mark.unit
 def test_json_schema_model(test_json_schema: dict[str, list[str] | str | Any]) -> None:
     model = JSONSchemaModel.create("test_json_schema", test_json_schema)
     assert model.model_json_schema()
