@@ -10,9 +10,16 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from beeai_framework.backend import AssistantMessage, ChatModel, ChatModelOutput, MessageToolCallContent, UserMessage
+from beeai_framework.backend import (
+    AssistantMessage,
+    ChatModel,
+    ChatModelOutput,
+    MessageTextContent,
+    MessageToolCallContent,
+    UserMessage,
+)
 from beeai_framework.backend.types import ChatModelInput
-from beeai_framework.context import RunContext
+from beeai_framework.context import Run, RunContext
 from beeai_framework.emitter import Emitter
 from beeai_framework.middleware.stream_tool_call import (
     StreamToolCallMiddleware,
@@ -256,3 +263,148 @@ async def test_concurrent_runs_of_a_shared_model_do_not_mix_streams() -> None:
 
     assert first == "first question"
     assert second == "second question"
+
+
+# ---------------------------------------------------------------------------
+# Multi-step nested runs & native vs. text-fallback dispatch
+# ---------------------------------------------------------------------------
+
+
+class _SequentialToolModel(ChatModel):
+    """Plays back a scripted list of non-streaming responses or streaming chunk sequences."""
+
+    model_id = "sequential_tool_model"
+    # pyrefly: ignore [bad-override]
+    provider_id = "ollama"
+
+    def __init__(
+        self,
+        responses: list[ChatModelOutput] | None = None,
+        stream_chunks: list[list[ChatModelOutput]] | None = None,
+    ) -> None:
+        super().__init__()
+        self._responses = list(responses or [])
+        self._stream_chunks = list(stream_chunks or [])
+
+    async def _create(self, input: ChatModelInput, run: RunContext) -> ChatModelOutput:
+        return self._responses.pop(0)
+
+    async def _create_stream(self, input: ChatModelInput, run: RunContext) -> AsyncGenerator[ChatModelOutput]:
+        for chunk in self._stream_chunks.pop(0):
+            yield chunk
+
+
+class _MultiStepRunner:
+    """Minimal RunInstance that invokes a ChatModel multiple times within one run."""
+
+    def __init__(self, model: ChatModel) -> None:
+        self._model = model
+        self.emitter = Emitter.root().child(namespace=["agent", "multi_step_test"], creator=self)
+
+    def run(self, steps: int, *, stream: bool) -> Run[None]:
+        async def handler(context: RunContext) -> None:
+            for index in range(steps):
+                await self._model.run([UserMessage(f"step {index}")], stream=stream)
+
+        return RunContext.enter(self, handler, run_params={})
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_match_nested_resets_state_across_non_streaming_calls() -> None:
+    tool = FakeSearchTool()
+    model = _SequentialToolModel(
+        responses=[
+            ChatModelOutput(
+                output=[AssistantMessage(MessageToolCallContent(id="c1", tool_name="OtherTool", args="{}"))]
+            ),
+            ChatModelOutput(
+                output=[
+                    AssistantMessage(
+                        MessageToolCallContent(id="c2", tool_name=tool.name, args='{"query": "final answer"}')
+                    )
+                ]
+            ),
+        ]
+    )
+    runner = _MultiStepRunner(model)
+    middleware = StreamToolCallMiddleware(tool, key="query", match_nested=True)
+    deltas: list[str] = []
+    middleware.emitter.on("update", lambda data, _: deltas.append(data.delta))
+    try:
+        await runner.run(steps=2, stream=False).middleware(middleware)
+    finally:
+        middleware.destroy()
+        runner.emitter.destroy()
+
+    assert deltas == ["final answer"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_match_nested_resets_state_across_streaming_calls() -> None:
+    tool = FakeSearchTool()
+
+    def make_chunks(call_id: str, query: str) -> list[ChatModelOutput]:
+        args = json.dumps({"query": query})
+        return [
+            ChatModelOutput(
+                output=[AssistantMessage(MessageToolCallContent(id=call_id, tool_name=tool.name, args=args[i : i + 4]))]
+            )
+            for i in range(0, len(args), 4)
+        ]
+
+    model = _SequentialToolModel(
+        stream_chunks=[
+            make_chunks("c1", "first much longer query"),
+            make_chunks("c2", "second query"),
+        ]
+    )
+    runner = _MultiStepRunner(model)
+    middleware = StreamToolCallMiddleware(tool, key="query", match_nested=True)
+    events: list[StreamToolCallMiddlewareUpdateEvent] = []
+    middleware.emitter.on("update", lambda data, _: events.append(data))
+    try:
+        await runner.run(steps=2, stream=True).middleware(middleware)
+    finally:
+        middleware.destroy()
+        runner.emitter.destroy()
+
+    assert "".join(event.delta for event in events) == "first much longer querysecond query"
+    assert events[-1].output == "second query"
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_native_tool_calls_skip_text_json_fallback() -> None:
+    tool = FakeSearchTool()
+    middleware = StreamToolCallMiddleware(tool, key="query")
+    events: list[StreamToolCallMiddlewareUpdateEvent] = []
+    middleware.emitter.on("update", lambda data, _: events.append(data))
+    try:
+        # Native tool call is present (for OtherTool), so JSON-like assistant text must not be parsed as a tool call.
+        await middleware.add(
+            ChatModelOutput(
+                output=[
+                    AssistantMessage(
+                        [
+                            MessageTextContent(text='{"name": "FakeSearchTool", "parameters": {"query": "from_text"}}'),
+                            MessageToolCallContent(id="c1", tool_name="OtherTool", args="{}"),
+                        ]
+                    )
+                ]
+            )
+        )
+        assert events == []
+
+        # When no native tool calls are present, text-JSON fallback still works.
+        middleware._reset()
+        await middleware.add(
+            ChatModelOutput(
+                output=[AssistantMessage('{"name": "FakeSearchTool", "parameters": {"query": "fallback_query"}}')]
+            )
+        )
+    finally:
+        middleware.destroy()
+
+    assert [event.output for event in events] == ["fallback_query"]

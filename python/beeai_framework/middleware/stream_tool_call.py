@@ -46,10 +46,13 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
         self._force_streaming = force_streaming
         self._cleanups: list[Callable[[], None]] = []
 
-    def bind(self, ctx: "RunContext") -> None:
+    def _reset(self) -> None:
         self._output = ChatModelOutput(output=[])
         self._buffer = ""
         self._delta = ""
+
+    def bind(self, ctx: "RunContext") -> None:
+        self._reset()
 
         # Listen on the run's own emitter. The instance emitter (e.g. a ChatModel shared by several agents) also
         # receives the events of every other run of that instance, which would mix their tokens into this stream.
@@ -124,6 +127,7 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
         )
 
     async def _handle_start(self, data: ChatModelStartEvent, meta: EventMeta) -> None:
+        self._reset()
         if self._force_streaming:
             data.input.stream = True
             data.input.stream_partial_tool_calls = True
@@ -136,8 +140,9 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
         self._output.merge(data.value)
 
         tool_calls = self._output.get_tool_calls()
-        for tool_call in tool_calls:
-            await self._process(tool_call.tool_name, tool_call.args)
+        if tool_calls:
+            for tool_call in tool_calls:
+                await self._process(tool_call.tool_name, tool_call.args)
         else:
             tool_call = parse_broken_json(self._output.get_text_content(), fallback={}, stream_stable=True)
             if not isinstance(tool_call, dict):
