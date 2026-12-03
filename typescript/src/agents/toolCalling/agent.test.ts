@@ -8,7 +8,7 @@ import { AssistantMessage } from "@/backend/message.js";
 import { GetRunContext } from "@/context.js";
 import { Emitter } from "@/emitter/emitter.js";
 import { UnconstrainedMemory } from "@/memory/unconstrainedMemory.js";
-import { Tool, ToolEvents, StringToolOutput } from "@/tools/base.js";
+import { Tool, ToolError, ToolEvents, StringToolOutput } from "@/tools/base.js";
 import { z } from "zod";
 
 class BusinessTool extends Tool {
@@ -91,5 +91,67 @@ describe("ToolCallingAgent iteration limits", () => {
       expect(result.result.text).toBe("done");
       expect(model.calls).toBe(3);
     });
+  });
+});
+
+class FailingTool extends Tool {
+  name = "failing";
+  description = "Always fails";
+  emitter = Emitter.root.child<ToolEvents>({ namespace: ["tool", "failing"], creator: this });
+  inputSchema() {
+    return z.object({});
+  }
+  async _run(): Promise<StringToolOutput> {
+    throw new ToolError("failed");
+  }
+}
+
+class FailingToolModel extends ChatModel {
+  modelId = "scripted";
+  providerId = "test";
+  emitter = Emitter.root.child({ namespace: ["model", "scriptedFailingTool"], creator: this });
+  calls = 0;
+  loadSnapshot(snapshot: ReturnType<typeof this.createSnapshot>) {
+    Object.assign(this, snapshot);
+  }
+  async _create(_input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+    this.calls++;
+    const failed = this.calls === 1;
+    return new ChatModelOutput([
+      new AssistantMessage([
+        {
+          type: "tool-call",
+          toolName: failed ? "failing" : "final_answer",
+          toolCallId: `call-${this.calls}`,
+          input: failed ? {} : { response: "should not run" },
+        },
+      ]),
+    ]);
+  }
+  async *_createStream(input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+    yield await this._create(input, ctx);
+  }
+}
+
+describe("ToolCallingAgent retry limits", () => {
+  it("does not retry a failed tool call when totalMaxRetries is zero", async () => {
+    const model = new FailingToolModel();
+    const tool = new FailingTool();
+    const agent = new ToolCallingAgent({
+      llm: model,
+      tools: [tool],
+      memory: new UnconstrainedMemory(),
+      execution: { totalMaxRetries: 0 },
+    });
+    try {
+      await expect(agent.run({ prompt: "solve this" })).rejects.toThrow(
+        /Maximal amount of global retries \(0\)/,
+      );
+      expect(model.calls).toBe(1);
+    } finally {
+      agent.destroy();
+      model.destroy();
+      tool.emitter.destroy();
+    }
   });
 });

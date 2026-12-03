@@ -124,7 +124,7 @@ export class ToolCallingAgent extends BaseAgent<
       await state.memory.add(userMessage);
     }
 
-    const globalRetriesCounter = new RetryCounter(execution.totalMaxRetries || 1, AgentError);
+    const globalRetriesCounter = new RetryCounter(execution.totalMaxRetries ?? 1, AgentError);
 
     const usePlainResponse = !input.expectedOutput || !(input.expectedOutput instanceof ZodSchema);
     const finalAnswerToolSchema = usePlainResponse
