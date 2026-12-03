@@ -45,7 +45,8 @@ class OllamaChatModel(LiteLLMChatModel):
             fallback="http://localhost:11434",
             aliases=["api_base"],
         )
-        self._settings["base_url"] = self._settings["base_url"].rstrip("/")
+        # The TypeScript Ollama provider expects OLLAMA_BASE_URL to end in /api; accept that form too.
+        self._settings["base_url"] = self._settings["base_url"].rstrip("/").removesuffix("/api")
         if not self._settings["base_url"].endswith("/v1"):
             self._settings["base_url"] += "/v1"
 

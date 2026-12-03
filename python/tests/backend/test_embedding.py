@@ -48,6 +48,7 @@ def test_ollama_embedding_model_merges_explicit_headers_over_env(monkeypatch: py
     ("env", "expected"),
     [
         ({"OLLAMA_BASE_URL": "http://remote:12345"}, "http://remote:12345/v1"),
+        ({"OLLAMA_BASE_URL": "http://remote:12345/api"}, "http://remote:12345/v1"),
         ({"OLLAMA_BASE_URL": "http://remote:12345", "OLLAMA_API_BASE": "http://api-base:1"}, "http://api-base:1/v1"),
     ],
 )
