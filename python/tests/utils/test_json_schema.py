@@ -746,6 +746,7 @@ def test_optional_union_property_can_be_omitted(keyword: str) -> None:
     assert model.model_validate({"query": "x", "sort": {"direction": "asc"}}).sort.direction == "asc"
 
 
+@pytest.mark.unit
 def test_boolean_subschemas_accept_any_value() -> None:
     # The Go MCP SDK (google/jsonschema-go) marshals the schema of an `any` field as `true`.
     model = JSONSchemaModel.create(

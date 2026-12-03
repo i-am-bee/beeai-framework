@@ -119,7 +119,8 @@ class JSONSchemaModel(ABC, BaseModel):
             if isinstance(param, bool):
                 # JSON Schema allows `true` (any value, like `{}`) and `false` as subschemas.
                 # The Go MCP SDK emits `true` for fields of type `any`.
-                param = {} if param else {"not": {}}
+                # `false` (no value allowed) can't be expressed here, so it is treated like `true`.
+                param = {}
             any_of = param.get("anyOf")
             one_of = param.get("oneOf")
             default = param.get("default")
