@@ -16,6 +16,7 @@ import { Callback, Emitter } from "@/emitter/emitter.js";
 import { ToolCallingAgentCallbacks, ToolCallingAgentRunState } from "@/agents/toolCalling/types.js";
 import { ReActAgentCallbacks } from "@/agents/react/types.js";
 import { Message as FrameworkMessage } from "@/backend/message.js";
+import { BaseMemory } from "@/memory/base.js";
 
 const logger = Logger.root.child({
   name: "A2A server",
@@ -47,7 +48,31 @@ function createAgentMessage(text: string, taskId: string, contextId: string): Me
 export abstract class BaseA2AAgentExecutor implements AgentExecutor {
   protected readonly abortControllers = new Map<string, [string, AbortController]>();
 
+  /**
+   * Memories per context id. A2A treats the tasks that share a contextId as one conversation, so a
+   * follow-up task has to see what the earlier tasks said (the Python server does the same through
+   * its memory manager).
+   */
+  protected readonly memories = new Map<string, BaseMemory>();
+
   constructor(protected agent: AnyAgent) {}
+
+  protected async contextMemory(contextId?: string): Promise<BaseMemory> {
+    // without a context id there is no conversation to keep
+    if (!contextId) {
+      const memory = await this.agent.memory.clone();
+      memory.reset();
+      return memory;
+    }
+
+    let memory = this.memories.get(contextId);
+    if (!memory) {
+      memory = await this.agent.memory.clone();
+      memory.reset();
+      this.memories.set(contextId, memory);
+    }
+    return memory;
+  }
 
   async execute(requestContext: RequestContext, eventBus: ExecutionEventBus): Promise<void> {
     const userMessage = requestContext.userMessage;
@@ -79,8 +104,7 @@ export abstract class BaseA2AAgentExecutor implements AgentExecutor {
     this.abortControllers.set(taskId, [contextId, abortController]);
 
     const agent = await this.agent.clone();
-    agent.memory = await agent.memory.clone();
-    agent.memory.reset();
+    agent.memory = await this.contextMemory(contextId);
     await agent.memory.addMany(
       (existingTask.history || [requestContext.userMessage]).map(
         convertA2AMessageToFrameworkMessage,

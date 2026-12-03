@@ -41,12 +41,43 @@ class FinalAnswerModel extends ChatModel {
   }
 }
 
+class EchoUsersModel extends ChatModel {
+  modelId = "echo-users";
+  providerId = "test";
+  emitter = Emitter.root.child({ namespace: ["model", "a2aEchoUsersTest"], creator: this });
+
+  loadSnapshot(snapshot: ReturnType<typeof this.createSnapshot>) {
+    Object.assign(this, snapshot);
+  }
+
+  async _create(input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+    const users = input.messages
+      .filter((message) => message.role === "user")
+      .map((message) => message.text);
+    return new ChatModelOutput([
+      new AssistantMessage([
+        {
+          type: "tool-call",
+          toolName: "final_answer",
+          toolCallId: "call-1",
+          input: { response: users.join(" / ") },
+        },
+      ]),
+    ]);
+  }
+
+  async *_createStream(input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+    yield await this._create(input, ctx);
+  }
+}
+
 async function serve(
   config: Partial<A2AServerConfig> = {},
   healthCheck?: () => Promise<boolean>,
+  llm: ChatModel = new FinalAnswerModel(),
 ): Promise<{ url: string; close: () => Promise<void> }> {
   const agent = new ToolCallingAgent({
-    llm: new FinalAnswerModel(),
+    llm,
     tools: [],
     memory: new UnconstrainedMemory(),
   });
@@ -71,7 +102,9 @@ async function serve(
   };
 }
 
-function legacyMessageSend(url: string) {
+let messageId = 0;
+
+function legacyMessageSend(url: string, text = "hello", contextId?: string) {
   // a 0.3 request: `message/send` with `kind` and lowercase roles, without the A2A-Version header
   return fetch(url, {
     method: "POST",
@@ -83,9 +116,10 @@ function legacyMessageSend(url: string) {
       params: {
         message: {
           kind: "message",
-          messageId: "msg-1",
+          messageId: `msg-${++messageId}`,
           role: "user",
-          parts: [{ kind: "text", text: "hello" }],
+          parts: [{ kind: "text", text }],
+          ...(contextId ? { contextId } : {}),
         },
       },
     }),
@@ -140,6 +174,21 @@ describe("A2AServer", () => {
       // a request without the A2A-Version header is taken as 0.3, which is not supported then
       const response = await legacyMessageSend(url);
       expect(response.error.code).toBe(-32009);
+    } finally {
+      await close();
+    }
+  });
+
+  it("keeps the conversation across tasks of the same context", async () => {
+    const { url, close } = await serve({}, undefined, new EchoUsersModel());
+    try {
+      const first = await legacyMessageSend(url, "my name is Ada", "context-1");
+      expect(first.result.status.message.parts).toEqual([{ kind: "text", text: "my name is Ada" }]);
+
+      const second = await legacyMessageSend(url, "what is my name?", "context-1");
+      expect(second.result.status.message.parts).toEqual([
+        { kind: "text", text: "my name is Ada / what is my name?" },
+      ]);
     } finally {
       await close();
     }
