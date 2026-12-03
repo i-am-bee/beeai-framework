@@ -185,6 +185,7 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
             text_messages = response.get_text_messages()
             tool_call_messages = response.get_tool_calls()
 
+            step_start = len(state.memory.messages)
             if not final_answer_as_tool and not tool_call_messages and text_messages:
                 full_text = "".join(msg.text for msg in text_messages)
                 final_answer_input = text_to_final_answer_input(
@@ -215,7 +216,8 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
 
                     tool_call_checker.register(tool_call)
                     if tool_call_checker.cycle_found:
-                        await state.memory.delete_many(response.output)
+                        # Drop this step's tool results too: a tool result without its call is rejected by chat APIs.
+                        await state.memory.delete_many(state.memory.messages[step_start:])
                         await state.memory.add(
                             UserMessage(
                                 self._templates.cycle_detection.render(

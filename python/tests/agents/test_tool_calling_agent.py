@@ -133,3 +133,26 @@ async def test_conversation_is_persisted_to_memory() -> None:
         for content in message.get_tool_calls()
     ]
     assert "final_answer" in recorded_tool_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cycle_in_parallel_calls_leaves_no_orphan_tool_results() -> None:
+    call = AssistantMessage(
+        [
+            *tool_call_message("weather_tool", {"city": "Prague"}, call_id="call_1").get_tool_calls(),
+            *tool_call_message("weather_tool", {"city": "Prague"}, call_id="call_2").get_tool_calls(),
+        ]
+    )
+    model = ScriptedChatModel([[call], [final_answer_message("It is sunny.")]])
+    model.allow_parallel_tool_calls = True
+    agent = ToolCallingAgent(llm=model, tools=[weather_tool])
+
+    await agent.run("What's the weather in Prague?")
+
+    # The second call is a cycle, so the assistant message is dropped; its tool results must go with it.
+    # Chat APIs reject a tool result whose tool call is not in the conversation.
+    retry_messages = model.inputs[1].messages
+    call_ids = {c.id for m in retry_messages if isinstance(m, AssistantMessage) for c in m.get_tool_calls()}
+    result_ids = [r.tool_call_id for m in retry_messages if isinstance(m, ToolMessage) for r in m.content]
+    assert all(result_id in call_ids for result_id in result_ids)
