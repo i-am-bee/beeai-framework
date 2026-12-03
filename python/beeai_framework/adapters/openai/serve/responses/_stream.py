@@ -122,7 +122,11 @@ async def stream_response(
                             status="completed",
                             content=types.ResponsesReasoningContent(text=message.text),
                         )
+                        # Reasoning is a message the next turn can be sent again; a tool step is not.
+                        run.memory_messages.append(to_message(output))
                     else:
+                        # A step of a turn that answers through a tool, not a call the conversation can answer:
+                        # the non-streaming path stores only the final answer, so this one stores no placeholder.
                         output = types.ResponsesCustomToolCallOutput(
                             id=f"ctc_{uuid.uuid4().hex}",
                             name="tools_call",
@@ -132,7 +136,6 @@ async def stream_response(
                     yield event("response.output_item.added", output_index=len(outputs), item=output.model_dump())
                     yield event("response.output_item.done", output_index=len(outputs), item=output.model_dump())
                     outputs.append(output)
-                    run.memory_messages.append(to_message(output))
         for item in finish_message():
             yield item
         if not suspended and run.memory is not None:
