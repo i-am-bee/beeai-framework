@@ -281,7 +281,7 @@ export class RequirementAgentRunner {
           return await this.runIteration(request);
         }
 
-        await this.reasoner.update([]);
+        // Keep the requirements: they already let the agent stop, and they still apply to the next steps.
         const updatedRequest = await this.createRequest([
           {
             target: this.reasoner.finalAnswer.name,

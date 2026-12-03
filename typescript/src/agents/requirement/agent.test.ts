@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { RequirementAgent } from "./agent.js";
+import { ConditionalRequirement } from "./requirements/conditional.js";
 import { RequirementAgentRunner } from "./runner.js";
 import { RequirementsReasoner } from "./utils/llm.js";
 import { ChatModel, ChatModelInput, ChatModelOutput } from "@/backend/chat.js";
@@ -452,5 +453,60 @@ describe("RequirementAgent plain-text final answers", () => {
       expectedOutput: z.object({ city: z.string(), temperature: z.number() }),
     });
     expect(output.state.result).toEqual({ city: "Prague", temperature: 21 });
+  });
+});
+
+describe("RequirementAgent requirements after a text reply that is not a final answer", () => {
+  class NamedTool extends BusinessTool {
+    constructor(
+      public name: string,
+      private readonly executed: string[],
+    ) {
+      super();
+    }
+    async _run() {
+      this.executed.push(this.name);
+      return new StringToolOutput("ok");
+    }
+  }
+
+  it("still enforces them on later steps", async () => {
+    const executed: string[] = [];
+    const confirm = new NamedTool("confirm", executed);
+    const remove = new NamedTool("remove", executed);
+    const call = (toolName: string, input: object) =>
+      new ChatModelOutput([
+        new AssistantMessage([{ type: "tool-call", toolName, toolCallId: toolName, input }]),
+      ]);
+    const model = new ScriptedModel();
+    const create = vi
+      .spyOn(model, "_create")
+      // text that cannot be turned into the expected output
+      .mockResolvedValueOnce(new ChatModelOutput([new AssistantMessage("Sure, I will do that.")]))
+      // the guarded tool before its prerequisite
+      .mockResolvedValueOnce(call("remove", {}))
+      .mockResolvedValueOnce(call("final_answer", { city: "Prague" }));
+    const agent = new RequirementAgent({
+      llm: model,
+      tools: [confirm, remove],
+      requirements: [new ConditionalRequirement(remove, { onlyAfter: [confirm] })],
+      finalAnswerAsTool: false,
+      execution: { maxRetriesPerStep: 5, totalMaxRetries: 5 },
+    });
+    try {
+      const output = await agent.run({
+        prompt: "clean up",
+        expectedOutput: z.object({ city: z.string() }),
+      });
+      expect(executed).toEqual([]);
+      expect(output.state.result).toEqual({ city: "Prague" });
+      expect(create).toHaveBeenCalledTimes(3);
+      expect(output.state.steps.map((step) => step.tool?.name)).toEqual(["final_answer"]);
+    } finally {
+      agent.destroy();
+      model.destroy();
+      confirm.emitter.destroy();
+      remove.emitter.destroy();
+    }
   });
 });
