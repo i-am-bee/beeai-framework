@@ -632,5 +632,7 @@ def test_optional_union_property_can_be_omitted(keyword: str) -> None:
 
     instance = model.model_validate({"query": "x"})
     assert instance.model_dump(exclude_unset=True) == {"query": "x"}
+    # pyrefly: ignore [missing-attribute]
     assert model.model_validate({"query": "x", "sort": "asc"}).sort == "asc"
+    # pyrefly: ignore [missing-attribute]
     assert model.model_validate({"query": "x", "sort": {"direction": "asc"}}).sort.direction == "asc"
