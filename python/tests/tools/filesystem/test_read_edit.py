@@ -166,3 +166,21 @@ async def test_tools_route_through_installed_backend() -> None:
         assert stub.writes == [{"path": "/tmp/virtual.txt", "content": "world\n"}]
     finally:
         cleanup()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_local_backend_reads_and_writes_utf8(tmp_path: Path) -> None:
+    # The locale encoding (cp1252 on Windows) would hand the model mojibake and reject non-Latin-1 text.
+    target = tmp_path / "notes.md"
+    target.write_bytes("# Café\nprice: 5 € → 10 €\n日本語\n".encode())
+
+    read = await FileReadTool().run({"path": str(target)})
+    assert read.get_text_content() == "# Café\nprice: 5 € → 10 €\n日本語\n"
+
+    await FileEditTool().run({"path": str(target), "mode": "replace", "old": "→ 10 €", "new": "→ 12 € ✓"})
+    assert "price: 5 € → 12 € ✓".encode() in target.read_bytes()
+
+    created = tmp_path / "new.md"
+    await FileEditTool().run({"path": str(created), "mode": "overwrite", "content": "naïve ✓\n"})
+    assert created.read_bytes().decode("utf-8").strip() == "naïve ✓"
