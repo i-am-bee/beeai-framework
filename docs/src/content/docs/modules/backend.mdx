@@ -39,6 +39,7 @@ The following table depicts supported providers. Each provider requires specific
 | Transformers   |  ✅  | ✅        | TRANSFORMERS_CHAT_MODEL<br/>HF_TOKEN|
 | MiniMax        |  ✅  | ❌        | MINIMAX_CHAT_MODEL<br/>**MINIMAX_API_KEY**<br/>MINIMAX_API_BASE<br/>MINIMAX_API_REGION<br/>MINIMAX_API_HEADERS |
 | NVIDIA         |  ✅  | ❌        | NVIDIA_CHAT_MODEL<br/>**NVIDIA_API_KEY**<br/>NVIDIA_API_BASE<br/>NVIDIA_API_HEADERS |
+| DeepSeek       |  ✅  | ❌        | DEEPSEEK_CHAT_MODEL<br/>**DEEPSEEK_API_KEY**<br/>DEEPSEEK_API_BASE<br/>DEEPSEEK_API_HEADERS |
 
 <Tip>
 If you don't see your provider raise an issue [here](https://github.com/i-am-bee/beeai-framework/issues).
@@ -47,7 +48,7 @@ or [TypeScript](https://github.com/i-am-bee/beeai-framework/blob/main/typescript
 </Tip>
 
 <Note>
-	Google Gemini, MistralAI, and Transformers are supported in Python only. The Transformers chat model does not support tool calling.
+	Google Gemini, MistralAI, DeepSeek, and Transformers are supported in Python only. The Transformers chat model does not support tool calling.
 </Note>
 
 <Note>
@@ -60,6 +61,12 @@ or [TypeScript](https://github.com/i-am-bee/beeai-framework/blob/main/typescript
 	NVIDIA defaults to `nvidia/nemotron-3.5-super-vl-120b-a12b`; `nvidia/nemotron-3.5-lightning-30b-a3b` and `nvidia/nemotron-3.5-bolt-e4b` are also available by explicit model ID. Explicit model IDs and `NVIDIA_CHAT_MODEL` overrides are preserved.
 
 	Requests go to the NVIDIA API catalog (`https://integrate.api.nvidia.com/v1`) by default. Set `NVIDIA_API_BASE` (or the `base_url` option) to use a self-hosted NIM endpoint instead.
+</Note>
+
+<Note>
+	DeepSeek defaults to `deepseek-flash`. DeepSeek models think by default, and in thinking mode the API rejects a forced tool choice (`tool_choice` set to `"required"` or to a named tool). For such a request, the DeepSeek adapter turns thinking off unless you set `thinking` or `reasoning_effort` yourself.
+
+	`RequirementAgent` forces a tool choice on most steps, so with DeepSeek it runs with thinking off by default. If you need thinking on those steps, set `thinking` or `reasoning_effort` in the chat model parameters and make sure your requirements do not force a tool choice.
 </Note>
 
 ---
