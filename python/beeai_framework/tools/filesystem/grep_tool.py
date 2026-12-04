@@ -112,7 +112,8 @@ class GrepTool(Tool[GrepToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]
                 continue
             data = event.get("data", {})
             path_text = data.get("path", {}).get("text", "")
-            line_text = data.get("lines", {}).get("text", "").rstrip("\n")
+            # ripgrep keeps the line terminator, including the "\r" of a CRLF file.
+            line_text = data.get("lines", {}).get("text", "").removesuffix("\n").removesuffix("\r")
             lines_by_path.setdefault(path_text, {})[data.get("line_number")] = line_text
             # Past the cap, keep reading so the last match still gets its after-context.
             if event["type"] == "context" or len(matches) > input.max_results:
