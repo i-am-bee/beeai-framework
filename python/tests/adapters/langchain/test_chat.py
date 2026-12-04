@@ -11,7 +11,7 @@ from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatGenerationChunk
 
 from beeai_framework.adapters.langchain.backend.chat import LangChainChatModel
-from beeai_framework.backend.message import UserMessage
+from beeai_framework.backend.message import AnyMessage, UserMessage
 from beeai_framework.backend.types import ChatModelInput
 from beeai_framework.middleware.trajectory import GlobalTrajectoryMiddleware
 from beeai_framework.tools import tool
@@ -305,3 +305,26 @@ async def test_stream_keeps_the_first_chunks_provider_id() -> None:
     output = await model.run([UserMessage("Hi")], stream=True)
 
     assert [(message.id, message.text) for message in output.output] == [("msg_1", "Hello")]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_prefers_the_first_provider_id_when_it_arrives_late() -> None:
+    chunks = [
+        AIMessageChunk(content="Hello"),
+        AIMessageChunk(content=" world", id="msg_1"),
+        AIMessageChunk(content="!", id="msg_2"),
+    ]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+    streamed_messages: list[AnyMessage] = []
+
+    output = await model.run([UserMessage("Hi")], stream=True).on(
+        "new_token", lambda data, _: streamed_messages.extend(data.value.output)
+    )
+
+    stream_id = streamed_messages[0].id
+    assert stream_id and stream_id.startswith("lc_run")
+    assert all(message.id == stream_id for message in streamed_messages)
+    assert [message.text for message in streamed_messages if message.text] == ["Hello", " world", "!"]
+    assert [(message.id, message.text) for message in output.output] == [("msg_1", "Hello world!")]
+    assert output.output[0].meta["langchain_stream_id"] == stream_id

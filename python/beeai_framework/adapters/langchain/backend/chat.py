@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import AsyncGenerator, AsyncIterator
-from typing import Any
+from typing import Any, NotRequired
 
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage
@@ -24,23 +24,29 @@ __all__ = ["LangChainChatModel"]
 class LCModelResponse(TypedDict):
     output: BaseMessage
     output_structured: Any | None
+    provider_message_id: NotRequired[str]
 
 
 async def _to_stream_responses(chunks: AsyncIterator[BaseMessage]) -> AsyncIterator[LCModelResponse]:
     # LangChain reports usage as per-chunk deltas, so pass on the running total.
     usage: UsageMetadata | None = None
-    message_id: str | None = None
+    stream_id: str | None = None
+    found_provider_id = False
     async for chunk in chunks:
-        # Keep the ID from the first identified chunk. LangChain assigns a run
-        # ID to later chunks that omit the provider's message ID.
-        if message_id is None:
-            message_id = chunk.id
+        # Keep the event ID stable even when the provider ID arrives later.
+        if stream_id is None:
+            stream_id = chunk.id
 
-        updates: dict[str, Any] = {"id": message_id}
+        updates: dict[str, Any] = {"id": stream_id}
         if isinstance(chunk, AIMessage) and chunk.usage_metadata:
             usage = add_usage(usage, chunk.usage_metadata)
             updates["usage_metadata"] = usage
-        yield LCModelResponse(output=chunk.model_copy(update=updates), output_structured=None)
+        response = LCModelResponse(output=chunk.model_copy(update=updates), output_structured=None)
+        if not found_provider_id and chunk.id and not chunk.id.startswith("lc_run"):
+            found_provider_id = True
+            if chunk.id != stream_id:
+                response["provider_message_id"] = chunk.id
+        yield response
 
 
 class LangChainChatModel(ChatModel):
@@ -128,13 +134,26 @@ class LangChainChatModel(ChatModel):
         if tmp_chunk:
             raise ChatModelError("Failed to merge intermediate responses.")
 
+    def _merge_stream_chunks(self, chunks: list[ChatModelOutput]) -> ChatModelOutput:
+        result = super()._merge_stream_chunks(chunks)
+        for message in result.output:
+            provider_id = message.meta.pop("langchain_provider_message_id", None)
+            if provider_id is not None:
+                message.meta["langchain_stream_id"] = message.id
+                message.id = provider_id
+        return result
+
     def _transform_output(self, response: LCModelResponse) -> ChatModelOutput:
         message = response["output"]
         usage_metadata: dict[str, Any] = getattr(message, "usage_metadata", None) or {}
         input_token_details: dict[str, int] = usage_metadata.get("input_token_details") or {}
         response_metadata: dict[str, Any] = message.response_metadata or {}
+        output = to_beeai_messages([message])
+        if provider_id := response.get("provider_message_id"):
+            for part in output:
+                part.meta["langchain_provider_message_id"] = provider_id
         return ChatModelOutput(
-            output=to_beeai_messages([message]),
+            output=output,
             output_structured=response["output_structured"],
             # Ollama reports "done_reason", OpenAI "finish_reason", Anthropic "stop_reason", Bedrock "stopReason".
             finish_reason=response_metadata.get("done_reason")
