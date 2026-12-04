@@ -10,7 +10,7 @@ import {
 import { VercelChatModel } from "@/adapters/vercel/backend/chat.js";
 import { getEnv } from "@/internals/env.js";
 import { AmazonBedrockProvider } from "@ai-sdk/amazon-bedrock";
-import { generateText } from "ai";
+import { generateText, ModelMessage } from "ai";
 import { ChatModelInput, ChatModelParameters, ChatModelToolChoiceSupport } from "@/backend/chat.js";
 
 type AmazonBedrockParameters = Parameters<AmazonBedrockProvider["languageModel"]>;
@@ -45,7 +45,7 @@ export class AmazonBedrockChatModel extends VercelChatModel {
   }
 
   protected get rejectsForcedToolChoice(): boolean {
-    return CLAUDE_WITHOUT_FORCED_TOOL_CHOICE.test(this.modelId);
+    return CLAUDE_WITHOUT_FORCED_TOOL_CHOICE.test(this.modelId.toLowerCase());
   }
 
   protected async transformInput(
@@ -62,6 +62,30 @@ export class AmazonBedrockChatModel extends VercelChatModel {
     // The tool call is requested through the response format, so don't offer the tools as well:
     // the model could call one directly, and the structured output would then be empty.
     if (this.rejectsForcedToolChoice && input.responseFormat) {
+      // The Bedrock SDK drops native tool history when no tools are configured.
+      // Replay it as text so the structured response can still use earlier results.
+      if (transformed.messages) {
+        transformed.messages = transformed.messages.map((message): ModelMessage => {
+          if (message.role === "assistant" && Array.isArray(message.content)) {
+            return {
+              ...message,
+              content: message.content.map((part) =>
+                part.type === "tool-call" ? { type: "text", text: JSON.stringify(part) } : part,
+              ),
+            };
+          }
+          if (message.role === "tool") {
+            return {
+              ...message,
+              role: "user",
+              content: message.content
+                .filter((part) => part.type === "tool-result")
+                .map((part) => ({ type: "text", text: JSON.stringify(part) })),
+            };
+          }
+          return message;
+        });
+      }
       transformed = { ...transformed, tools: undefined, toolChoice: undefined };
     }
     return transformed;

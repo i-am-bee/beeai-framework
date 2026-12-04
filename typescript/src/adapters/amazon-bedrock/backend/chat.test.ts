@@ -5,7 +5,7 @@
 
 import { AmazonBedrockChatModel } from "@/adapters/amazon-bedrock/backend/chat.js";
 import { ChatModelInput, ChatModelParameters } from "@/backend/chat.js";
-import { UserMessage } from "@/backend/message.js";
+import { ToolMessage, UserMessage } from "@/backend/message.js";
 import { DynamicTool, StringToolOutput } from "@/tools/base.js";
 import { z } from "zod";
 
@@ -91,7 +91,11 @@ describe("AmazonBedrockChatModel forced tool choice", () => {
     handler: async () => new StringToolOutput("12:00"),
   });
 
-  async function run(modelId: string, toolChoice: ChatModelInput["toolChoice"]) {
+  async function run(
+    modelId: string,
+    toolChoice: ChatModelInput["toolChoice"],
+    secondTurn = false,
+  ) {
     let body: Record<string, any> = {};
     const llm = new AmazonBedrockChatModel(
       modelId,
@@ -112,12 +116,30 @@ describe("AmazonBedrockChatModel forced tool choice", () => {
         },
       },
     );
-    const output = await llm.create({
+    const request = {
       messages: [new UserMessage("What's the weather in Prague?")],
       tools: [weather, time],
       toolChoice,
-    });
-    return { body, toolCalls: output.getToolCalls().map((call) => call.toolName) };
+    };
+    const output = await llm.create(request);
+    const calls = output.getToolCalls();
+    if (secondTurn) {
+      const { toolName, toolCallId } = calls[0];
+      await llm.create({
+        ...request,
+        messages: [
+          ...request.messages,
+          ...output.messages,
+          new ToolMessage({
+            type: "tool-result",
+            toolName,
+            toolCallId,
+            output: { type: "text", value: "sunny" },
+          }),
+        ],
+      });
+    }
+    return { body, calls };
   }
 
   it.each([
@@ -129,20 +151,54 @@ describe("AmazonBedrockChatModel forced tool choice", () => {
     "asks %s for the tool call through the response format instead of a forced tool choice",
     async (modelId) => {
       for (const toolChoice of ["required", weather] as const) {
-        const { body, toolCalls } = await run(modelId, toolChoice);
+        const { body, calls } = await run(modelId, toolChoice);
         expect(body).not.toHaveProperty("toolConfig");
-        expect(toolCalls).toEqual(["get_weather"]);
+        expect(calls.map((call) => call.toolName)).toEqual(["get_weather"]);
       }
     },
   );
 
+  it("preserves tool calls and results in the second Converse request", async () => {
+    const { body, calls } = await run("us.anthropic.claude-sonnet-5-5", "required", true);
+    const { toolCallId } = calls[0];
+    expect(body).not.toHaveProperty("toolConfig");
+    const [user, assistant, result] = body.messages;
+    expect(user.role).toBe("user");
+    expect(assistant.role).toBe("assistant");
+    expect(result.role).toBe("user");
+    expect(JSON.parse(assistant.content[0].text)).toEqual({
+      type: "tool-call",
+      toolCallId,
+      toolName: "get_weather",
+      input: { city: "Prague" },
+    });
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      type: "tool-result",
+      toolCallId,
+      toolName: "get_weather",
+      output: { type: "text", value: "sunny" },
+    });
+  });
+
+  it("matches forced tool choice restrictions case-insensitively", () => {
+    const llm = new AmazonBedrockChatModel(
+      "US.Anthropic.Claude-Sonnet-5-5",
+      {},
+      {
+        region: "us-east-1",
+        apiKey: "test",
+      },
+    );
+    expect(llm.toolChoiceSupport).toEqual(["none", "auto"]);
+  });
+
   it.each(["us.anthropic.claude-opus-5-v1:0", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"])(
     "keeps the forced tool choice on %s",
     async (modelId) => {
-      const { body, toolCalls } = await run(modelId, "required");
+      const { body, calls } = await run(modelId, "required");
       expect(body.toolConfig.toolChoice).toEqual({ any: {} });
       expect(body.toolConfig.tools).toHaveLength(2);
-      expect(toolCalls).toEqual(["get_weather"]);
+      expect(calls.map((call) => call.toolName)).toEqual(["get_weather"]);
     },
   );
 });
