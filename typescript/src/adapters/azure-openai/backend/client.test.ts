@@ -35,4 +35,23 @@ describe("AzureOpenAIClient", () => {
     new AzureOpenAIClient({ resourceName: "test", apiKey: "test" });
     expect(vi.mocked(createAzure).mock.calls[0][0]?.headers).toEqual({ "X-Env": "fallback" });
   });
+
+  it("reads baseURL from AZURE_OPENAI_API_BASE when AZURE_OPENAI_API_ENDPOINT is unset", () => {
+    vi.stubEnv("AZURE_OPENAI_API_ENDPOINT", "");
+    vi.stubEnv("AZURE_OPENAI_API_BASE", "https://custom.azure.example/openai");
+    new AzureOpenAIClient({ apiKey: "test" });
+    expect(vi.mocked(createAzure).mock.calls[0][0]?.baseURL).toBe(
+      "https://custom.azure.example/openai",
+    );
+  });
+
+  it("falls back to AZURE_API_BASE for baseURL", () => {
+    vi.stubEnv("AZURE_OPENAI_API_ENDPOINT", "");
+    vi.stubEnv("AZURE_OPENAI_API_BASE", "");
+    vi.stubEnv("AZURE_API_BASE", "https://fallback.azure.example/openai");
+    new AzureOpenAIClient({ apiKey: "test" });
+    expect(vi.mocked(createAzure).mock.calls[0][0]?.baseURL).toBe(
+      "https://fallback.azure.example/openai",
+    );
+  });
 });
