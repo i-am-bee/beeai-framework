@@ -273,7 +273,7 @@ async def test_stream_adds_up_usage_across_chunks() -> None:
     assert output.usage.total_tokens == 13
 
 
-class _ChunkStreamingFakeChatModel(GenericFakeChatModel):
+class _ChunkStreamingFakeChatModel(_ToolCallingFakeChatModel):
     chunks: list[AIMessageChunk]
 
     async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
@@ -373,3 +373,20 @@ async def test_stream_merges_several_tool_calls_split_across_chunks() -> None:
         ("call_1", "weather", '{"city": "Paris"}'),
         ("call_2", "weather", '{"city": "Rome"}'),
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_tools", [False, True])
+async def test_stream_completes_a_tool_call_without_arguments(with_tools: bool) -> None:
+    @tool
+    def now() -> str:
+        """Returns the current time."""
+        return "12:00"
+
+    chunks = [_tool_call_chunk("", 0, id="toolu_1", name="now"), _tool_call_chunk("", 0)]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("What time is it?")], stream=True, tools=[now] if with_tools else None)
+
+    assert [(call.id, call.tool_name, call.args) for call in output.get_tool_calls()] == [("toolu_1", "now", "{}")]

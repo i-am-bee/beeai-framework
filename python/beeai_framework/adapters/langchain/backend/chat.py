@@ -132,7 +132,14 @@ class LangChainChatModel(ChatModel):
                 tmp_chunk = None
 
         if tmp_chunk:
-            raise ChatModelError("Failed to merge intermediate responses.")
+            # Providers stream a tool call without arguments as empty fragments (e.g. Anthropic sends args="").
+            for tool_call in tmp_chunk.get_tool_calls():
+                if not tool_call.args.strip():
+                    tool_call.args = "{}"
+
+            if not tmp_chunk.is_valid():
+                raise ChatModelError("Failed to merge intermediate responses.")
+            yield tmp_chunk
 
     def _merge_stream_chunks(self, chunks: list[ChatModelOutput]) -> ChatModelOutput:
         result = super()._merge_stream_chunks(chunks)
