@@ -1,5 +1,82 @@
 # Changelog
 
+## [0.1.33](https://github.com/i-am-bee/beeai-framework/compare/typescript_v0.1.32...typescript_v0.1.33) (2026-12-04)
+
+### ⚠ BREAKING CHANGES
+
+- **adapters:** The TypeScript A2A adapter now uses @a2a-js/sdk 1.x (peer ^1.3.0, Node 20).
+  The a2a types in the public API are the 1.x protobuf ones: A2AAgent's agentCard,
+  A2AServerMetadata, A2AAgentRunOutput.event and A2AAgentUpdateEvent.value (a StreamResponse).
+  Set enableV03Compat to false to serve the 1.0 protocol only.
+
+Signed-off-by: Carlos Chinchilla Corbacho <188046461+cchinchilla-dev@users.noreply.github.com>
+Signed-off-by: Tomáš Dvořák <toomas2d@gmail.com>
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+- **adapters:** The AgentStack integration has been removed.
+  Removed Python modules: beeai_framework.adapters.agentstack (AgentStackAgent, AgentStackServer,
+  AgentStackChatModel, AgentstackEmbeddingModel, AgentStackVectorStore, AgentStackContext, ...) and
+  the deprecated beeai_framework.adapters.beeai_platform aliases. Removed extras: [agentstack],
+  [beeai-platform] (and the agentstack-sdk dependency). Removed backend provider: "agentstack"
+  (aliases "agent-stack"), so ChatModel.from_name("agentstack:...") no longer resolves.
+  Removed TypeScript module: beeai-framework/adapters/agentstack (AgentStackAgent).
+  Migration: expose agents with A2AServer (beeai_framework.adapters.a2a, install
+  'beeai-framework[a2a]') instead of AgentStackServer, and consume remote agents with A2AAgent
+  (Python and TypeScript) or ACPAgent instead of AgentStackAgent. Use a regular backend provider
+  (e.g. OpenAI-compatible) instead of the AgentStack LLM/embedding proxies.
+
+Signed-off-by: Tomáš Dvořák <toomas2d@gmail.com>
+Co-authored-by: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+
+### Features
+
+- **adapters:** migrate the TypeScript A2A adapter to @a2a-js/sdk 1.x ([#1964](https://github.com/i-am-bee/beeai-framework/issues/1964)) ([a278e6b](https://github.com/i-am-bee/beeai-framework/commit/a278e6bad158fb8ed0f5176f9e3e9d9b3b14a5cb)), closes [#1963](https://github.com/i-am-bee/beeai-framework/issues/1963)
+- **adapters:** remove the AgentStack integration ([#1870](https://github.com/i-am-bee/beeai-framework/issues/1870)) ([d4e0377](https://github.com/i-am-bee/beeai-framework/commit/d4e0377fc046c78aadb133bdfa0d6e45a49ea00b))
+
+### Bug Fixes
+
+- **adapters:** ask Claude models that reject forced tool use for the tool call via structured output ([#1995](https://github.com/i-am-bee/beeai-framework/issues/1995)) ([12a13ec](https://github.com/i-am-bee/beeai-framework/commit/12a13ec21659820ff46afa6d948b5229166790be)), closes [#1979](https://github.com/i-am-bee/beeai-framework/issues/1979) [#1887](https://github.com/i-am-bee/beeai-framework/issues/1887)
+- **adapters:** avoid forced tool choice on Bedrock Claude models that reject it ([#2075](https://github.com/i-am-bee/beeai-framework/issues/2075)) ([6a5ab42](https://github.com/i-am-bee/beeai-framework/commit/6a5ab425ba0981184f5c1379b21660c0cb5d64b6)), closes [#1998](https://github.com/i-am-bee/beeai-framework/issues/1998) [#1995](https://github.com/i-am-bee/beeai-framework/issues/1995)
+- **adapters:** don't send the default temperature to Claude on Bedrock in TypeScript ([#2027](https://github.com/i-am-bee/beeai-framework/issues/2027)) ([e18d320](https://github.com/i-am-bee/beeai-framework/commit/e18d3200250f0a75af2d277084692a55bb680aff)), closes [#1991](https://github.com/i-am-bee/beeai-framework/issues/1991)
+- **adapters:** honor Anthropic topP without implicit temperature ([#1922](https://github.com/i-am-bee/beeai-framework/issues/1922)) ([8ccb9a0](https://github.com/i-am-bee/beeai-framework/commit/8ccb9a0fe07ea49fea8b72eff8e44b8deecd008a))
+- **adapters:** keep the conversation across A2A tasks in one context ([#2058](https://github.com/i-am-bee/beeai-framework/issues/2058)) ([b133c1e](https://github.com/i-am-bee/beeai-framework/commit/b133c1eb9f6b45add0bc0139e57e94d2edd90b97))
+- **adapters:** preserve equals signs in API header values ([#1968](https://github.com/i-am-bee/beeai-framework/issues/1968)) ([edc45bb](https://github.com/i-am-bee/beeai-framework/commit/edc45bb4858c2078e285ef755aee90b25be538bf))
+- **adapters:** report LangChain finish reason from provider response metadata ([#1955](https://github.com/i-am-bee/beeai-framework/issues/1955)) ([d48bf0a](https://github.com/i-am-bee/beeai-framework/commit/d48bf0afe2139b171ea0fd8f3d6feb6007a02234))
+- **adapters:** send tools and tool choice to LangChain models in their format ([#2043](https://github.com/i-am-bee/beeai-framework/issues/2043)) ([c1ddfbb](https://github.com/i-am-bee/beeai-framework/commit/c1ddfbb8e6d3a44c4d91687c342396e3ac66e1f2))
+- **adapters:** stream only the ReActAgent final answer from the TypeScript OpenAI server ([#2019](https://github.com/i-am-bee/beeai-framework/issues/2019)) ([3e57203](https://github.com/i-am-bee/beeai-framework/commit/3e572039d1908279fcc85d9ffdaebce151d66b15))
+- **adapters:** use model-level stopSequences in LangChain chat adapter ([#2042](https://github.com/i-am-bee/beeai-framework/issues/2042)) ([731edbf](https://github.com/i-am-bee/beeai-framework/commit/731edbf94f956570c2418d855c60b20098c3cfef)), closes [#1980](https://github.com/i-am-bee/beeai-framework/issues/1980)
+- **agents:** keep plain-text final answers in RequirementAgent ([#2025](https://github.com/i-am-bee/beeai-framework/issues/2025)) ([e1c7541](https://github.com/i-am-bee/beeai-framework/commit/e1c7541f07410ed1981c869f7134cc0b7814cb49)), closes [#1935](https://github.com/i-am-bee/beeai-framework/issues/1935)
+- **agents:** keep requirements after a text reply that is not a final answer ([#2084](https://github.com/i-am-bee/beeai-framework/issues/2084)) ([e5ed465](https://github.com/i-am-bee/beeai-framework/commit/e5ed465bdd6a7ce453cb37b4aad83fede0d782b0)), closes [#2054](https://github.com/i-am-bee/beeai-framework/issues/2054) [#2082](https://github.com/i-am-bee/beeai-framework/issues/2082)
+- **agents:** preserve a totalMaxRetries of zero in ToolCallingAgent ([#2085](https://github.com/i-am-bee/beeai-framework/issues/2085)) ([f0ef28c](https://github.com/i-am-bee/beeai-framework/commit/f0ef28c420e358c653a15e1a7ff817dafe393d1e)), closes [#2046](https://github.com/i-am-bee/beeai-framework/issues/2046) [#2083](https://github.com/i-am-bee/beeai-framework/issues/2083)
+- **agents:** preserve final parallel tool exchanges in RequirementAgent ([#1974](https://github.com/i-am-bee/beeai-framework/issues/1974)) ([9bdb403](https://github.com/i-am-bee/beeai-framework/commit/9bdb40346b8228cccacabf3e5856436f3912c649))
+- **agents:** reset StreamToolCallMiddleware state on every model call ([#2086](https://github.com/i-am-bee/beeai-framework/issues/2086)) ([6a2c6de](https://github.com/i-am-bee/beeai-framework/commit/6a2c6de8c93360d5fd3860bd9268291915cd94ee)), closes [#2078](https://github.com/i-am-bee/beeai-framework/issues/2078) [#2081](https://github.com/i-am-bee/beeai-framework/issues/2081)
+- **backend:** key the TypeScript ChatModel cache on the response format schema ([#2060](https://github.com/i-am-bee/beeai-framework/issues/2060)) ([0cdaace](https://github.com/i-am-bee/beeai-framework/commit/0cdaace8bba9889cb712683ea136da199287f0a0)), closes [#2031](https://github.com/i-am-bee/beeai-framework/issues/2031)
+- **backend:** read \*\_API_HEADERS env in TS Vertex, Azure and Bedrock clients ([#2072](https://github.com/i-am-bee/beeai-framework/issues/2072)) ([4c3a23c](https://github.com/i-am-bee/beeai-framework/commit/4c3a23c7af2805e4bba6d05fb2c0a6d0a59c23a7))
+- **backend:** replace withdrawn watsonx default chat model ([#2076](https://github.com/i-am-bee/beeai-framework/issues/2076)) ([2a10aff](https://github.com/i-am-bee/beeai-framework/commit/2a10aff339154bfc17fdf6499e3b934afcaaaf24))
+- **cache:** isolate decorator options between instances ([#1981](https://github.com/i-am-bee/beeai-framework/issues/1981)) ([78993c3](https://github.com/i-am-bee/beeai-framework/commit/78993c30e9ee3e4e3d3f06c8cc67d811e3ebaeb3))
+- **cache:** preserve the enabled state in FileCache snapshots ([#1982](https://github.com/i-am-bee/beeai-framework/issues/1982)) ([3d0fa03](https://github.com/i-am-bee/beeai-framework/commit/3d0fa034f554a1eba78e2cd9fb8819c4a57b02a7))
+- **emitter:** keep regular expression matching independent for every event ([#1983](https://github.com/i-am-bee/beeai-framework/issues/1983)) ([de03d27](https://github.com/i-am-bee/beeai-framework/commit/de03d2726961870681901a0c9952dc6879d0ff43))
+- **emitter:** observe concurrent failures before blocking listeners yield ([#1993](https://github.com/i-am-bee/beeai-framework/issues/1993)) ([a1ce1fc](https://github.com/i-am-bee/beeai-framework/commit/a1ce1fc5ac3eb7cf68b5c00588969bbf2c294bf2))
+- **emitter:** tolerate listener removal during event dispatch ([#1984](https://github.com/i-am-bee/beeai-framework/issues/1984)) ([57c68c7](https://github.com/i-am-bee/beeai-framework/commit/57c68c7bbb7a0b7e6a8c47b7157ab6df404c5cac))
+- **internals:** close the SSE request when stream iteration ends ([#1989](https://github.com/i-am-bee/beeai-framework/issues/1989)) ([053ecb7](https://github.com/i-am-bee/beeai-framework/commit/053ecb779f3332c8883631f559e39b02cf9a6821))
+- **internals:** encode tuple-array HTTP headers correctly ([#1985](https://github.com/i-am-bee/beeai-framework/issues/1985)) ([dd97578](https://github.com/i-am-bee/beeai-framework/commit/dd975781e040b973851076bc2f596411fab17f57))
+- **internals:** preserve Promise rejection semantics for run callbacks ([#1986](https://github.com/i-am-bee/beeai-framework/issues/1986)) ([64c39ec](https://github.com/i-am-bee/beeai-framework/commit/64c39eccc7131d94a411677ad8989344a7cb922e))
+- **internals:** preserve repeated HTTP query parameters ([#1987](https://github.com/i-am-bee/beeai-framework/issues/1987)) ([3941640](https://github.com/i-am-bee/beeai-framework/commit/39416402e82b6193bbc52228d2befae71dc9543a))
+- **internals:** separate base URL and relative endpoint paths ([#1988](https://github.com/i-am-bee/beeai-framework/issues/1988)) ([53c4c7a](https://github.com/i-am-bee/beeai-framework/commit/53c4c7a33a0176c4f35a665ca01f605fd1160e90))
+- **memory:** count tool calls and results in the TypeScript TokenMemory ([#1914](https://github.com/i-am-bee/beeai-framework/issues/1914)) ([922a394](https://github.com/i-am-bee/beeai-framework/commit/922a3946a488887d8bbb6c1e7c54479a1e92cd61))
+- **memory:** evict complete tool exchanges in TypeScript SlidingMemory ([#1975](https://github.com/i-am-bee/beeai-framework/issues/1975)) ([ded4406](https://github.com/i-am-bee/beeai-framework/commit/ded4406b9a5d606caf8c6f69bb3a3e5cb2deff07))
+- **memory:** include tool calls and results in TS SummarizeMemory ([#1916](https://github.com/i-am-bee/beeai-framework/issues/1916)) ([47f53a5](https://github.com/i-am-bee/beeai-framework/commit/47f53a5d995ea4f6ebe88e94ffb3144f93bc5478))
+- **memory:** snapshot message selection before bulk deletion ([#2013](https://github.com/i-am-bee/beeai-framework/issues/2013)) ([221e10e](https://github.com/i-am-bee/beeai-framework/commit/221e10e299028847a406924ee5f76368ee81445b)), closes [#1977](https://github.com/i-am-bee/beeai-framework/issues/1977)
+- **tools:** apply Path Item parameters in TypeScript ([#1994](https://github.com/i-am-bee/beeai-framework/issues/1994)) ([c771d78](https://github.com/i-am-bee/beeai-framework/commit/c771d788cfb4db6387d756bc1e46fe9ed4f72f2a)), closes [#1966](https://github.com/i-am-bee/beeai-framework/issues/1966)
+- **tools:** encode OpenAPITool path parameters (TS) ([#1929](https://github.com/i-am-bee/beeai-framework/issues/1929)) ([b35b4db](https://github.com/i-am-bee/beeai-framework/commit/b35b4db85168266d393f0ff6586dc451f3f54c4f)), closes [#1885](https://github.com/i-am-bee/beeai-framework/issues/1885)
+- **tools:** ignore trailing slash in code interpreter URL ([#2073](https://github.com/i-am-bee/beeai-framework/issues/2073)) ([65bafc1](https://github.com/i-am-bee/beeai-framework/commit/65bafc123d0ed573f7c38d78b8a599e971565462))
+- **tools:** keep LocalPythonStorage downloads inside working directories (TS) ([#1930](https://github.com/i-am-bee/beeai-framework/issues/1930)) ([9282011](https://github.com/i-am-bee/beeai-framework/commit/928201150d2b24a700e16ccd9a6f75b043e67f69)), closes [#1734](https://github.com/i-am-bee/beeai-framework/issues/1734)
+- **tools:** keep MCP image and audio payloads out of the model text (TS) ([#1915](https://github.com/i-am-bee/beeai-framework/issues/1915)) ([e87c287](https://github.com/i-am-bee/beeai-framework/commit/e87c287bdc59c22d917ff09088cd71405643736c))
+- **tools:** keep OpenAPI parameter descriptions in the TypeScript OpenAPITool ([#2026](https://github.com/i-am-bee/beeai-framework/issues/2026)) ([54d43b2](https://github.com/i-am-bee/beeai-framework/commit/54d43b21a6a73c340c8a0282cf8b0dc97f9ae577)), closes [#2006](https://github.com/i-am-bee/beeai-framework/issues/2006)
+- **tools:** report failed HTTP responses in OpenAPITool ([#1971](https://github.com/i-am-bee/beeai-framework/issues/1971)) ([3808432](https://github.com/i-am-bee/beeai-framework/commit/3808432fe4bd8247bf465758cc757b1c0ef55b80))
+- **tools:** resolve referenced OpenAPI request bodies ([#2055](https://github.com/i-am-bee/beeai-framework/issues/2055)) ([03a2a56](https://github.com/i-am-bee/beeai-framework/commit/03a2a5666b7a9370e18409d50941afe82774a383)), closes [#2008](https://github.com/i-am-bee/beeai-framework/issues/2008)
+- **tools:** 按声明位置传递 OpenAPI 工具参数 ([#1972](https://github.com/i-am-bee/beeai-framework/issues/1972)) ([9c8a1fb](https://github.com/i-am-bee/beeai-framework/commit/9c8a1fb484aa2a44060e4251c3a4000e31459a58))
+
 ## [0.1.32](https://github.com/i-am-bee/beeai-framework/compare/typescript_v0.1.31...typescript_v0.1.32) (2026-11-02)
 
 ### ⚠ BREAKING CHANGES
