@@ -10,6 +10,18 @@ import { parseHeadersFromEnv, vercelFetcher } from "@/adapters/vercel/backend/ut
 
 export type OllamaClientSettings = OllamaProviderSettings & { apiKey?: string };
 
+function normalizeBaseURL(baseURL?: string): string | undefined {
+  const trimmed = baseURL?.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    return undefined;
+  }
+  const normalized = trimmed.replace(/\/v1$/, "").replace(/\/+$/, "");
+  if (!normalized) {
+    return undefined;
+  }
+  return normalized.endsWith("/api") ? normalized : `${normalized}/api`;
+}
+
 export class OllamaClient extends BackendClient<OllamaClientSettings, OllamaProvider> {
   protected create(): OllamaProvider {
     const { apiKey: _apiKey, baseURL, headers, ...settings } = this.settings ?? {};
@@ -17,7 +29,7 @@ export class OllamaClient extends BackendClient<OllamaClientSettings, OllamaProv
 
     return createOllama({
       ...settings,
-      baseURL: baseURL || getEnv("OLLAMA_BASE_URL"),
+      baseURL: normalizeBaseURL(baseURL?.trim() || getEnv("OLLAMA_BASE_URL")),
       fetch: vercelFetcher(this.settings?.fetch),
       headers: {
         ...parseHeadersFromEnv("OLLAMA_API_HEADERS"),
