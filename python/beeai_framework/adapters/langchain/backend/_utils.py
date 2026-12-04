@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from langchain_core.messages import AIMessage as LCAIMessage
+from langchain_core.messages import AIMessageChunk as LCAIMessageChunk
 from langchain_core.messages import BaseMessage as LCBaseMessage
 from langchain_core.messages import HumanMessage as LCUserMessage
 from langchain_core.messages import SystemMessage as LCSystemMessage
@@ -67,6 +68,25 @@ def to_beeai_message_content(
         return None
 
 
+def _to_beeai_tool_calls(message: LCAIMessage) -> list[MessageToolCallContent]:
+    # A streamed chunk carries raw argument fragments that only parse once merged, which the core does
+    # (a tool call without an id continues the previous one), so keep them as they are.
+    if isinstance(message, LCAIMessageChunk) and message.tool_call_chunks:
+        return [
+            MessageToolCallContent(id=chunk["id"] or "", tool_name=chunk["name"] or "", args=chunk["args"] or "")
+            for chunk in message.tool_call_chunks
+        ]
+
+    return [
+        MessageToolCallContent(
+            id=tool_call["id"] or "",
+            tool_name=tool_call["name"],
+            args=to_json(tool_call["args"], sort_keys=False),
+        )
+        for tool_call in message.tool_calls
+    ]
+
+
 def to_beeai_messages(messages: list[LCBaseMessage]) -> list[AnyMessage]:
     output_messages: list[AnyMessage] = []
     for message in messages:
@@ -82,14 +102,7 @@ def to_beeai_messages(messages: list[LCBaseMessage]) -> list[AnyMessage]:
                     # pyrefly: ignore [bad-argument-type]
                     [
                         *content,
-                        *[
-                            MessageToolCallContent(
-                                id=tool_call["id"] or "",
-                                tool_name=tool_call["name"],
-                                args=to_json(tool_call["args"], sort_keys=False),
-                            )
-                            for tool_call in message.tool_calls
-                        ],
+                        *_to_beeai_tool_calls(message),
                     ],
                     meta,
                     id=message.id,

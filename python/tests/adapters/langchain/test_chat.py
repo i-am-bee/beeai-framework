@@ -8,6 +8,7 @@ import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.messages.ai import UsageMetadata
+from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGenerationChunk
 
 from beeai_framework.adapters.langchain.backend.chat import LangChainChatModel
@@ -328,3 +329,47 @@ async def test_stream_prefers_the_first_provider_id_when_it_arrives_late() -> No
     assert [message.text for message in streamed_messages if message.text] == ["Hello", " world", "!"]
     assert [(message.id, message.text) for message in output.output] == [("msg_1", "Hello world!")]
     assert output.output[0].meta["langchain_stream_id"] == stream_id
+
+
+def _tool_call_chunk(args: str, index: int, id: str | None = None, name: str | None = None) -> AIMessageChunk:
+    return AIMessageChunk(
+        content="", id="msg_1", tool_call_chunks=[tool_call_chunk(id=id, name=name, args=args, index=index)]
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_merges_tool_call_argument_fragments() -> None:
+    chunks = [
+        _tool_call_chunk('{"ci', 0, id="call_1", name="weather"),
+        _tool_call_chunk('ty": "Pra', 0),
+        _tool_call_chunk('gue"}', 0),
+    ]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("Weather in Prague?")], stream=True)
+
+    assert [(call.id, call.tool_name, call.args) for call in output.get_tool_calls()] == [
+        ("call_1", "weather", '{"city": "Prague"}')
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_merges_several_tool_calls_split_across_chunks() -> None:
+    chunks = [
+        _tool_call_chunk('{"city": ', 0, id="call_1", name="weather"),
+        _tool_call_chunk('"Paris"}', 0),
+        _tool_call_chunk('{"ci', 1, id="call_2", name="weather"),
+        _tool_call_chunk('ty": "Rome"}', 1),
+    ]
+    model = LangChainChatModel(
+        _ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks), allow_parallel_tool_calls=True
+    )
+
+    output = await model.run([UserMessage("Weather in Paris and Rome?")], stream=True)
+
+    assert [(call.id, call.tool_name, call.args) for call in output.get_tool_calls()] == [
+        ("call_1", "weather", '{"city": "Paris"}'),
+        ("call_2", "weather", '{"city": "Rome"}'),
+    ]
