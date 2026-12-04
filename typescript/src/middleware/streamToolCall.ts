@@ -120,9 +120,11 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
   bind(ctx: RunContext<RunInstance>): void {
     this.reset();
 
+    // Listen on the run's own emitter. Events of nested runs are piped to it (not to the instance emitter),
+    // and the instance emitter (e.g. a ChatModel shared by several agents) also receives other runs' events.
     // Listen to ChatModel start event
     this.cleanups.push(
-      ctx.instance.emitter.match(
+      ctx.emitter.match(
         (meta) => meta.creator instanceof ChatModel && meta.name === "start",
         this.handleStart.bind(this),
         this.createEmitterOptions(),
@@ -131,7 +133,7 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
 
     // Listen to ChatModel newToken event
     this.cleanups.push(
-      ctx.instance.emitter.match(
+      ctx.emitter.match(
         (meta) => meta.creator instanceof ChatModel && meta.name === "newToken",
         this.handleNewToken.bind(this),
         this.createEmitterOptions(),
@@ -140,7 +142,7 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
 
     // Listen to ChatModel success event
     this.cleanups.push(
-      ctx.instance.emitter.match(
+      ctx.emitter.match(
         (meta) => meta.creator instanceof ChatModel && meta.name === "success",
         this.handleSuccess.bind(this),
         this.createEmitterOptions(),
@@ -199,6 +201,9 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
     data: InferCallbackValue<ChatModelEvents["start"]>,
     _meta: EventMeta,
   ): Promise<void> {
+    // Every ChatModel call starts with a clean state (several calls can share one run with matchNested)
+    this.reset();
+
     if (this.forceStreaming) {
       data.input.stream = true;
       data.input.streamPartialToolCalls = true;
