@@ -1,3 +1,105 @@
+## python_v0.1.87 (2026-12-04)
+
+### BREAKING CHANGE
+
+- The A2A adapter now uses a2a-sdk 1.x.
+The a2a types in the public API are the 1.x protobuf ones: A2AAgent's agent_card, the a2a fields of
+A2AServerMetadata, A2AAgentOutput.event and A2AAgentUpdateEvent.value (now a StreamResponse instead
+of a (task, update) tuple). A2AServerMetadata.queue_manager is ignored. The agent card is no longer
+served at /.well-known/agent.json (use /.well-known/agent-card.json). Trajectory text contents are
+sent as text parts. Set enable_v0_3_compat=False to serve the 1.0 protocol only.
+- The AgentStack integration has been removed.
+Removed Python modules: beeai_framework.adapters.agentstack (AgentStackAgent, AgentStackServer,
+AgentStackChatModel, AgentstackEmbeddingModel, AgentStackVectorStore, AgentStackContext, ...) and
+the deprecated beeai_framework.adapters.beeai_platform aliases. Removed extras: [agentstack],
+[beeai-platform] (and the agentstack-sdk dependency). Removed backend provider: "agentstack"
+(aliases "agent-stack"), so ChatModel.from_name("agentstack:...") no longer resolves.
+Removed TypeScript module: beeai-framework/adapters/agentstack (AgentStackAgent).
+Migration: expose agents with A2AServer (beeai_framework.adapters.a2a, install
+'beeai-framework[a2a]') instead of AgentStackServer, and consume remote agents with A2AAgent
+(Python and TypeScript) or ACPAgent instead of AgentStackAgent. Use a regular backend provider
+(e.g. OpenAI-compatible) instead of the AgentStack LLM/embedding proxies.
+
+### Bug Fixes
+
+- **adapters**: make DeepSeek tool calling work in thinking mode (#2071)
+- **backend**: read OLLAMA_BASE_URL in the Python Ollama models (#2057)
+- **internals**: accept look-around in JSON Schema patterns (#2064)
+- **internals**: accept boolean JSON Schema subschemas (#2065)
+- **internals**: keep required nullable JSON Schema properties required (#2040)
+- **internals**: let optional anyOf/oneOf properties be omitted (#2067)
+- **tools**: allow extra keys when additionalProperties is an empty schema (#2080)
+- **tools**: mark referenced OpenAPI parameters as required (#2044)
+- **langchain**: batch embed_documents like aembed_documents (#2077)
+- **adapters**: flatten assistant content parts in OpenAI chat completions server (#2047)
+- **adapters**: keep tool progress out of the Responses conversation memory (#2052)
+- **backend**: replace withdrawn watsonx default chat model (#2076)
+- **memory**: keep tool calls with their results in Python SlidingMemory (#2041)
+- **middleware**: reset StreamToolCallMiddleware state per model call (#2078)
+- **agents**: keep requirements after a text reply that is not a final answer (#2054)
+- **agents**: count only consecutive identical tool calls as a strike in Python (#2050)
+- **agents**: drop earlier tool results when a parallel call is a cycle (#2066)
+- **agents**: honor zero total retries (#2046)
+- **tools**: ignore trailing slash in code interpreter URL (#2073)
+- **tools**: keep an explicit zero retry factor (#2039)
+- **tools**: read and write files as UTF-8 in LocalFileBackend (#2069)
+- **middleware**: scope StreamToolCallMiddleware to the run it is bound to (#2029)
+- **backend**: key the ChatModel cache on the response_format schema (#2031)
+- **internals**: stop HTML-escaping values in Python PromptTemplate (#2033)
+- **agents**: match cloned tools in requirements that target a tool instance (#2035)
+- **emitter**: skip listeners removed earlier in the same dispatch (#2022)
+- **internals**: keep the id and role when cloning a message (#2024)
+- **adapters**: replace the retired Groq default model in Python (#2036)
+- **tools**: recover MCP tools after server restarts (#2000)
+- **adapters**: apply model-level parameters in TransformersChatModel (#1999)
+- **tools**: support self-referencing component schemas in OpenAPITool (#2012)
+- **agents**: keep the whole final tool exchange in memory after parallel calls (#1952)
+- **adapters**: avoid forced tool_choice for Claude on Bedrock and Vertex AI (#1998)
+- **tools**: resolve a referenced request body in OpenAPITool (#2008)
+- **tools**: keep OpenAPI parameter descriptions in OpenAPITool input schema (#2006)
+- **backend**: emit singleton enums for Gemini guided tool names (#2015)
+- **adapters**: keep the stop sequences set on the wrapped LangChain model (#2016)
+- **tools**: return GrepTool matches when ripgrep cannot read some paths (#2004)
+- **tools**: default OpenMeteoTool end_date to start_date (#2002)
+- **tools**: skip directories when listing local Python files (#2018)
+- **adapters**: avoid forced tool_choice on Claude models that reject it (#1979)
+- **adapters**: don't send the implicit temperature=0 to Claude models without sampling params (#1991)
+- **adapters**: use the model-level stop_sequences in LangChainChatModel when a call sets none (#1980)
+- **internals**: alias JSON Schema properties Pydantic can't use as field names (#1953)
+- **tools**: raise ToolError when OpenAPITool gets a non-2xx response (#1951)
+- **adapters**: strip trailing slash from the watsonx Orchestrate instance_url (#1961)
+- **adapters**: read AZURE_API_HEADERS in the Azure OpenAI chat model (#1960)
+- **internals**: preserve constraints on anyOf branches (#1958)
+- **memory**: 跳过空消息批次的摘要请求 (#1976)
+- **memory**: 完整删除从当前历史筛选出的消息 (#1977)
+- **tools**: apply Path Item parameters in OpenAPITool (#1966)
+- **internals**: support self-referencing JSON schemas (#1970)
+- **python**: honor OLLAMA_API_HEADERS in OllamaEmbeddingModel (#1926)
+- **langchain**: read model_id from the wrapped model's model attribute (#1928)
+- **internals**: honor timeout in run_sync (#1892)
+- **internals**: preserve abort dispatch during listener cleanup (#1894)
+- **tools**: exclude injected context from inferred input schema (#1895)
+- **adapters**: show the tool input in default confirmation prompts (#1932)
+- **agents**: keep plain-text final answers that contain braces (#1935)
+- **serializer**: serialize tuples as JSON arrays (#1937)
+- **agents**: rebind ConditionalRequirement to replaced tools (#1938)
+- **ollama**: strip trailing slash from base URL before appending /v1 (#1919)
+- **langchain**: report finish_reason from OpenAI and Anthropic response metadata (#1920)
+- **memory**: evict a tool call together with its results in SlidingMemory (#1917)
+- **adapters**: accept replayed output_text items in the Responses server (#1918)
+- **python**: don't send the implicit temperature=0 to Claude on Bedrock and Vertex AI next to top_p or reasoning_effort (#1921)
+- **internals**: apply JSON Schema keywords only to the types they constrain (#1933)
+- **memory**: count tool calls and tool results in TokenMemory (#1900)
+- **memory**: preserve sliding history when eviction fails (#1911)
+
+### Features
+
+- **infra**: support Python 3.14 (#1842)
+- **adapters**: migrate the A2A adapter to a2a-sdk 1.x (#1927)
+- **adapters**: add NVIDIA NIM chat provider (#1908)
+- **tools**: support MCP Python SDK 2.x (#1828)
+- **adapters**: remove the AgentStack integration (#1870)
+
 ## python_v0.1.86 (2026-11-02)
 
 ### BREAKING CHANGE
