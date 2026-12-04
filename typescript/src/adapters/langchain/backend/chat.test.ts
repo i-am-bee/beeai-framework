@@ -117,4 +117,29 @@ describe("LangChain chat adapter tools", () => {
     ]);
     expect(generate.mock.calls[0][1]).toHaveProperty("tool_choice", expected);
   });
+
+  it.each([{ tools: undefined }, { tools: [] }])(
+    "skips bindTools when tools is $tools in create and stream",
+    async ({ tools }) => {
+      const llm = new FakeListChatModel({ responses: ["hi", "hi"] });
+      const bindTools = vi.fn((_tools: unknown[]) => llm);
+      Object.assign(llm, { bindTools });
+      const model = new LangChainChatModel(llm);
+
+      const out = await model.create({
+        messages: [new UserMessage("x")],
+        tools,
+      });
+      expect(out.getTextContent()).toBe("hi");
+
+      const streamed = await model.create({
+        messages: [new UserMessage("x")],
+        tools,
+        stream: true,
+      });
+      expect(streamed.getTextContent()).toBe("hi");
+
+      expect(bindTools).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -82,11 +82,12 @@ export class LangChainChatModel extends ChatModel {
 
   protected async _create(input: ChatModelInput, run: RunContext<this>): Promise<ChatModelOutput> {
     const preparedInput = this.prepareInput(input, run);
-    const response = this.lcLLM.bindTools
-      ? await this.lcLLM
-          .bindTools(await this.prepareTools(input))
-          .invoke(preparedInput.messages, preparedInput.options)
-      : await this.lcLLM.invoke(preparedInput.messages, preparedInput.options);
+    const response =
+      input.tools?.length && this.lcLLM.bindTools
+        ? await this.lcLLM
+            .bindTools(await this.prepareTools(input))
+            .invoke(preparedInput.messages, preparedInput.options)
+        : await this.lcLLM.invoke(preparedInput.messages, preparedInput.options);
 
     return this.prepareOutput(response);
   }
@@ -97,11 +98,12 @@ export class LangChainChatModel extends ChatModel {
   ): AsyncGenerator<ChatModelOutput> {
     const preparedInput = this.prepareInput(input, run);
 
-    const stream = this.lcLLM.bindTools
-      ? await this.lcLLM
-          .bindTools(await this.prepareTools(input))
-          .stream(preparedInput.messages, preparedInput.options)
-      : await this.lcLLM.stream(preparedInput.messages, preparedInput.options);
+    const stream =
+      input.tools?.length && this.lcLLM.bindTools
+        ? await this.lcLLM
+            .bindTools(await this.prepareTools(input))
+            .stream(preparedInput.messages, preparedInput.options)
+        : await this.lcLLM.stream(preparedInput.messages, preparedInput.options);
 
     for await (const response of stream) {
       const chunk = this.prepareOutput(response);
