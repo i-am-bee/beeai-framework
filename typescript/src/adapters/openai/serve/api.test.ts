@@ -9,6 +9,7 @@ import { z } from "zod";
 import { ChatCompletionAPI } from "@/adapters/openai/serve/api.js";
 import { ResponsesAPI } from "@/adapters/openai/serve/responses_api.js";
 import { ReActAgent } from "@/agents/react/agent.js";
+import { RequirementAgent } from "@/agents/requirement/agent.js";
 import { ToolCallingAgent } from "@/agents/toolCalling/agent.js";
 import { ChatModel, ChatModelInput, ChatModelOutput } from "@/backend/chat.js";
 import { AssistantMessage } from "@/backend/message.js";
@@ -105,6 +106,19 @@ function createReActAgent(): AnyAgent {
   return agent as unknown as AnyAgent;
 }
 
+function createRequirementAgent(): AnyAgent {
+  const agent = new RequirementAgent({
+    llm: new ScriptedModel([
+      { toolName: "lookup", input: {} },
+      { toolName: "final_answer", input: { response: "requirement done" } },
+    ]),
+    tools: [new LookupTool()],
+    memory: new UnconstrainedMemory(),
+  });
+  vi.spyOn(agent, "clone").mockResolvedValue(agent);
+  return agent as unknown as AnyAgent;
+}
+
 async function stream(api: ChatCompletionAPI | ResponsesAPI, body: object): Promise<string> {
   const req = Object.assign(new EventEmitter(), { body, headers: {} });
   const chunks: string[] = [];
@@ -176,5 +190,32 @@ describe("OpenAI-compatible server streaming", () => {
       .map((event) => JSON.parse(event.split("\ndata: ")[1]).delta);
 
     expect(deltas).toEqual(["lead done"]);
+  });
+
+  it("streams the final answer of a RequirementAgent (chat completions)", async () => {
+    const api = new ChatCompletionAPI(async () => createRequirementAgent());
+    const output = await stream(api, {
+      model: "requirement",
+      stream: true,
+      messages: [{ role: "user", content: "go" }],
+    });
+    const deltas = output
+      .split("\n\n")
+      .filter((line) => line.startsWith("data: {"))
+      .map((line) => JSON.parse(line.slice("data: ".length)).choices[0].delta.content)
+      .filter(Boolean);
+
+    expect(deltas).toEqual(["requirement done"]);
+  });
+
+  it("streams the final answer of a RequirementAgent (responses)", async () => {
+    const api = new ResponsesAPI(async () => createRequirementAgent());
+    const output = await stream(api, { model: "requirement", stream: true, input: "go" });
+    const deltas = output
+      .split("\n\n")
+      .filter((event) => event.startsWith("event: response.output_text.delta\n"))
+      .map((event) => JSON.parse(event.split("\ndata: ")[1]).delta);
+
+    expect(deltas).toEqual(["requirement done"]);
   });
 });

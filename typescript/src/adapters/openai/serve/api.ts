@@ -68,8 +68,7 @@ export class ChatCompletionAPI {
               // Match all events — required because the emitter is typed as
               // Emitter<unknown> at the AnyAgent abstraction. We emit text deltas
               // from "update" (ReActAgent's final answer, not its thoughts or tool steps) and from "success"
-              // (ToolCallingAgent emits only start/success, with the final answer
-              // in state.result). This keeps streaming working for both agents.
+              // (ToolCallingAgent stores the final answer in state.result, RequirementAgent in state.answer).
               // Only this run's events: a sub-agent's answer (e.g. after a handoff) is not the reply.
               emitter.match(
                 "*.*",
@@ -78,7 +77,9 @@ export class ChatCompletionAPI {
                   if (event.name === "update" && eventData?.update?.key === "final_answer") {
                     delta = eventData?.update?.value;
                   } else if (event.name === "success") {
-                    delta = eventData?.state?.result?.text;
+                    delta =
+                      eventData?.state?.result?.text ??
+                      (eventData?.response ? eventData?.state?.answer?.text : undefined);
                   }
                   if (!delta || res.writableEnded || res.destroyed) {
                     return;
