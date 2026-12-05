@@ -56,6 +56,28 @@ async def test_ripgrep_leading_hyphen_pattern(tool: GrepTool, tmp_path: Path, pa
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_ripgrep_strips_crlf_line_endings(tool: GrepTool, tmp_path: Path) -> None:
+    if not shutil.which("rg"):
+        pytest.skip("ripgrep not installed on this machine")
+    path = tmp_path / "crlf.txt"
+    path.write_bytes(b"first\r\nneedle here\r\nlast\r\n")
+    result = await tool.run({"pattern": "needle", "root": str(tmp_path), "context_lines": 1})
+    data = result.to_json_safe()
+    assert data["used_ripgrep"] is True
+    assert data["matches"] == [
+        {
+            "path": str(path),
+            "line": 2,
+            "text": "needle here",
+            "match": "needle",
+            "context_before": ["first"],
+            "context_after": ["last"],
+        }
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_ripgrep_returns_matches_when_a_subdirectory_is_unreadable(tool: GrepTool, tmp_path: Path) -> None:
     if sys.platform == "win32":
         pytest.skip("chmod does not make directories unreadable on Windows")
