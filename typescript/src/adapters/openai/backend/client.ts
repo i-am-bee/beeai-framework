@@ -15,7 +15,8 @@ export class OpenAIClient extends BackendClient<OpenAIClientSettings, OpenAIProv
     return createOpenAI({
       ...this.settings,
       apiKey: this.settings?.apiKey || getEnv("OPENAI_API_KEY"),
-      baseURL: this.settings?.baseURL || getEnv("OPENAI_API_ENDPOINT"),
+      baseURL: this.settings?.baseURL || getEnv("OPENAI_API_ENDPOINT") || getEnv("OPENAI_API_BASE"),
+      organization: this.settings?.organization || getEnv("OPENAI_ORGANIZATION"),
       headers: {
         ...parseHeadersFromEnv("OPENAI_API_HEADERS"),
         ...this.settings?.headers,

@@ -18,7 +18,11 @@ export class AzureOpenAIClient extends BackendClient<
     return createAzure({
       ...this.settings,
       apiKey: this.settings.apiKey || getEnv("AZURE_OPENAI_API_KEY"),
-      baseURL: this.settings.baseURL || getEnv("AZURE_OPENAI_API_ENDPOINT"),
+      baseURL:
+        this.settings.baseURL ||
+        getEnv("AZURE_OPENAI_API_ENDPOINT") ||
+        getEnv("AZURE_OPENAI_API_BASE") ||
+        getEnv("AZURE_API_BASE"),
       resourceName: this.settings.resourceName || getEnv("AZURE_OPENAI_API_RESOURCE"),
       apiVersion: this.settings.apiVersion || getEnv("AZURE_OPENAI_API_VERSION"),
       headers: {
