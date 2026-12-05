@@ -310,7 +310,7 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
         if not self._url:
             raise AgentError("No url provided.")
         try:
-            async with httpx.AsyncClient() as httpx_client:
+            async with httpx.AsyncClient(**self._parameters.httpx_async_client.model_dump()) as httpx_client:
                 card_resolver = a2a_client.A2ACardResolver(
                     httpx_client, self._url, agent_card_path=self._agent_card_path
                 )
