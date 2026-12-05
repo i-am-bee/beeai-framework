@@ -150,7 +150,7 @@ if __name__ == "__main__":
 
 {/* <!-- embedme python/examples/deployment/kubernetes/requirements.txt --> */}
 ```txt requirements.txt
-beeai-framework[a2a]>=0.1.86,<0.2
+beeai-framework[a2a]>=0.1.87,<0.2
 
 ```
 
@@ -243,7 +243,7 @@ curl -i http://127.0.0.1:9999/health
 curl -s http://127.0.0.1:9999/.well-known/agent-card.json | python3 -m json.tool
 ```
 
-You should see `HTTP/1.1 200 OK` with `ok` from `/health`, and the `weather-agent` AgentCard with `"url": "http://127.0.0.1:9999"`. Press `Ctrl+C` to stop the container when done.
+You should see `HTTP/1.1 200 OK` with `ok` from `/health`, and the `weather-agent` AgentCard whose `supportedInterfaces` URLs are `http://127.0.0.1:9999`. Press `Ctrl+C` to stop the container when done.
 
 ---
 
@@ -441,7 +441,7 @@ spec:
   curl -s http://127.0.0.1:9999/.well-known/agent-card.json | python3 -m json.tool
   ```
 
-  Confirm that `"url"` matches `"http://beeai-agent.default.svc.cluster.local:9999"` (or your target namespace).
+  Confirm that the `url` of each entry in `supportedInterfaces` is `http://beeai-agent.default.svc.cluster.local:9999` (or uses your target namespace).
   </Step>
 </Steps>
 
