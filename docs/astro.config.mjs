@@ -142,7 +142,7 @@ export default defineConfig({
         },
         {
           label: "Guides",
-          items: ["guides/mcp-slackbot"],
+          items: ["guides/mcp-slackbot", "guides/kubernetes-deployment"],
         },
         {
           label: "Community",

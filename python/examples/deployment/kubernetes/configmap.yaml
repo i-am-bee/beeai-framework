@@ -1,0 +1,25 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: beeai-agent-config
+  labels:
+    app.kubernetes.io/name: beeai-agent
+data:
+  # Default cloud model (requires OPENAI_API_KEY in beeai-agent-secret).
+  # To use an in-cluster Ollama instance instead, set:
+  #   LLM_CHAT_MODEL: "ollama:granite4:micro"
+  #   OLLAMA_API_BASE: "http://ollama.default.svc.cluster.local:11434"
+  # and remove the OPENAI_API_KEY secretKeyRef from deployment.yaml.
+  LLM_CHAT_MODEL: "openai:gpt-4o-mini"
+  A2A_HOST: "0.0.0.0"
+  A2A_PORT: "9999"
+  A2A_PROTOCOL: "jsonrpc"
+  A2A_MEMORY_MAXSIZE: "100"
+  A2A_SEND_TRAJECTORY: "true"
+  A2A_AGENT_NAME: "weather-agent"
+  A2A_AGENT_DESCRIPTION: "Weather assistant served over the A2A protocol."
+  # Used with POD_NAMESPACE to build http://beeai-agent.<namespace>.svc.cluster.local:9999
+  # for the A2A AgentCard. Set A2A_AGENT_URL explicitly when exposing via Ingress or when
+  # the Service port in service.yaml differs from A2A_PORT.
+  K8S_SERVICE_NAME: "beeai-agent"
+  BEEAI_LOG_LEVEL: "INFO"
