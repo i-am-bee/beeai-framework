@@ -54,4 +54,22 @@ describe("AzureOpenAIClient", () => {
       "https://fallback.azure.example/openai",
     );
   });
+
+  it("appends /openai to a resource endpoint set in AZURE_OPENAI_API_BASE", async () => {
+    vi.stubEnv("AZURE_OPENAI_API_ENDPOINT", "");
+    vi.stubEnv("AZURE_OPENAI_API_BASE", "https://my-resource.openai.azure.com/");
+    const fetch = vi.fn(async (_input: RequestInfo | URL) => new Response("{}", { status: 500 }));
+    const client = new AzureOpenAIClient({ apiKey: "test", fetch });
+    expect(vi.mocked(createAzure).mock.calls[0][0]?.baseURL).toBe(
+      "https://my-resource.openai.azure.com/openai",
+    );
+    await expect(
+      client.instance
+        .chat("gpt-4o")
+        .doGenerate({ prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }] }),
+    ).rejects.toThrow();
+    expect(String(fetch.mock.calls[0]?.[0])).toMatch(
+      /^https:\/\/my-resource\.openai\.azure\.com\/openai\/v1\/chat\/completions\?/,
+    );
+  });
 });
