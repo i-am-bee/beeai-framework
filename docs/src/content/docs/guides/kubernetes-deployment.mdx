@@ -1,0 +1,479 @@
+---
+title: "Deploy on Kubernetes"
+description: "Package a Python BeeAI A2A agent in Docker and run it on Kubernetes"
+icon: "server"
+---
+
+This guide takes a Python `RequirementAgent` from your laptop to a Kubernetes cluster in four stages. Each stage ends with a quick check you can run yourself before moving on.
+
+All files from this guide live in [`python/examples/deployment/kubernetes`](https://github.com/i-am-bee/beeai-framework/tree/main/python/examples/deployment/kubernetes).
+
+## Overview
+
+Follow the stages in order, or jump to the part you need:
+
+<CardGroup cols={2}>
+  <Card title="Stage 1: Agent Server" href="#stage-1-agent-server">
+    Wrap `RequirementAgent` in `A2AServer` so it handles HTTP traffic, `/health` checks, and AgentCard discovery.
+  </Card>
+  <Card title="Stage 2: Container Image" href="#stage-2-container-image">
+    Build a Docker image, run it locally, and test `/health` and the AgentCard on your machine.
+  </Card>
+  <Card title="Stage 3: Kubernetes Manifests" href="#stage-3-kubernetes-manifests">
+    Separate config from API keys, deploy the pod, and verify it inside your cluster.
+  </Card>
+  <Card title="Stage 4: Ollama and Scaling" href="#stage-4-ollama-and-scaling">
+    Point the same image at a local Ollama model and see what changes before scaling past one replica.
+  </Card>
+</CardGroup>
+
+## Before You Start
+
+- **Docker** (or Podman) installed locally
+- **`kubectl`** connected to a cluster (`kind`, `k3d`, `minikube`, EKS, GKE, AKS, or OpenShift)
+- **An OpenAI API key** for the default setup, or an in-cluster [Ollama](#using-ollama) instance
+
+---
+
+## Stage 1: Agent Server
+
+To run in Kubernetes, your script needs to stay up, listen for HTTP requests, and report its health. BeeAI's [`A2AServer`](/integrations/a2a#server) handles the A2A endpoints, serves the AgentCard at `/.well-known/agent-card.json`, and exposes a `GET /health` route that tracks server readiness.
+
+`agent_server.py` adds three small pieces for running in a cluster:
+
+1. **Environment config (`Settings`):** Reads the model, port, protocol, and memory limit from environment variables via `pydantic-settings` so you do not have to rebuild the image for config changes.
+2. **Reachable AgentCard URL (`build_advertised_url`):** Inside a container, the server binds to `0.0.0.0` so Kubernetes can reach it. Peer agents cannot dial `0.0.0.0:9999`, so this helper builds the cluster Service URL (`http://beeai-agent.<namespace>.svc.cluster.local:9999`) or uses `A2A_AGENT_URL` when set.
+3. **Bounded session memory (`LRUMemoryManager`):** Caps how many sessions stay in RAM instead of using the default `UnlimitedMemoryManager`, which grows without bound.
+
+OpenAI, Ollama, and `OpenMeteoTool` come with core `beeai-framework`, so `requirements.txt` installs only `beeai-framework[a2a]`.
+
+<CodeGroup>
+
+{/* <!-- embedme python/examples/deployment/kubernetes/agent_server.py --> */}
+```py agent_server.py
+import os
+from collections.abc import Mapping
+from typing import Literal
+from urllib.parse import urlparse
+
+from pydantic import Field
+from pydantic_settings import BaseSettings
+
+from beeai_framework.adapters.a2a.serve.server import A2AServer, A2AServerConfig
+from beeai_framework.agents.requirement import RequirementAgent
+from beeai_framework.backend import ChatModel
+from beeai_framework.memory import UnconstrainedMemory
+from beeai_framework.serve.utils import LRUMemoryManager
+from beeai_framework.tools.weather import OpenMeteoTool
+
+ProtocolName = Literal["jsonrpc", "http_json", "grpc"]
+
+
+class Settings(BaseSettings):
+    llm_chat_model: str = "openai:gpt-4o-mini"
+    a2a_host: str = "0.0.0.0"
+    a2a_port: int = Field(default=9999, ge=1, le=65535)
+    a2a_protocol: ProtocolName = "jsonrpc"
+    a2a_memory_maxsize: int = Field(default=100, ge=1)
+    a2a_send_trajectory: bool = True
+    a2a_agent_name: str = "weather-agent"
+    a2a_agent_description: str = "Weather assistant served over the A2A protocol."
+
+
+def build_advertised_url(
+    env: Mapping[str, str],
+    *,
+    host: str,
+    port: int,
+    protocol: ProtocolName = "jsonrpc",
+) -> str:
+    """Resolve the reachable URL advertised in the A2A AgentCard."""
+    if raw_url := env.get("A2A_AGENT_URL", "").strip():
+        url = raw_url.rstrip("/")
+        if protocol != "grpc":
+            parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                raise ValueError(f"A2A_AGENT_URL must be an http(s) URL with a host, got {raw_url!r}.")
+        return url
+
+    if service_name := env.get("K8S_SERVICE_NAME", "").strip():
+        namespace = env.get("POD_NAMESPACE", "").strip() or "default"
+        cluster_domain = env.get("K8S_CLUSTER_DOMAIN", "").strip() or "cluster.local"
+        authority = f"{service_name}.{namespace}.svc.{cluster_domain}:{port}"
+    else:
+        advertised_host = "127.0.0.1" if host in {"", "0.0.0.0", "::"} else host
+        authority = f"{advertised_host}:{port}"
+
+    return authority if protocol == "grpc" else f"http://{authority}"
+
+
+def create_server(
+    settings: Settings | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    llm: ChatModel | None = None,
+) -> A2AServer:
+    cfg = settings or Settings()
+    advertised_url = build_advertised_url(
+        os.environ if env is None else env,
+        host=cfg.a2a_host,
+        port=cfg.a2a_port,
+        protocol=cfg.a2a_protocol,
+    )
+    agent = RequirementAgent(
+        llm=llm if llm is not None else ChatModel.from_name(cfg.llm_chat_model),
+        tools=[OpenMeteoTool()],
+        memory=UnconstrainedMemory(),
+        name=cfg.a2a_agent_name,
+        description=cfg.a2a_agent_description,
+    )
+    return A2AServer(
+        config=A2AServerConfig(host=cfg.a2a_host, port=cfg.a2a_port, protocol=cfg.a2a_protocol),
+        memory_manager=LRUMemoryManager(maxsize=cfg.a2a_memory_maxsize),
+    ).register(
+        agent,
+        name=cfg.a2a_agent_name,
+        description=cfg.a2a_agent_description,
+        url=advertised_url,
+        send_trajectory=cfg.a2a_send_trajectory,
+    )
+
+
+def main() -> None:
+    create_server().serve()
+
+
+if __name__ == "__main__":
+    main()
+
+```
+
+{/* <!-- embedme python/examples/deployment/kubernetes/requirements.txt --> */}
+```txt requirements.txt
+beeai-framework[a2a]>=0.1.87,<0.2
+
+```
+
+</CodeGroup>
+
+<AccordionGroup>
+  <Accordion title="Supported environment variables">
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `LLM_CHAT_MODEL` | `openai:gpt-4o-mini` | Provider and model passed to `ChatModel.from_name()` |
+| `OPENAI_API_KEY` | *(from Secret)* | OpenAI API key (replace with your provider's env var when switching providers) |
+| `A2A_HOST` | `0.0.0.0` | Interface the server binds to inside the container |
+| `A2A_PORT` | `9999` | Port for A2A requests and `/health` |
+| `A2A_PROTOCOL` | `jsonrpc` | A2A transport (`jsonrpc`, `http_json`, or `grpc`) |
+| `A2A_AGENT_URL` | *(unset)* | Explicit public or Ingress URL advertised in the AgentCard |
+| `K8S_SERVICE_NAME` | *(unset)* | Kubernetes Service name combined with `POD_NAMESPACE` for cluster DNS |
+| `POD_NAMESPACE` | `default` | Namespace injected by the Kubernetes Downward API |
+| `A2A_MEMORY_MAXSIZE` | `100` | Max sessions kept in `LRUMemoryManager` |
+| `A2A_SEND_TRAJECTORY` | `true` | Streams intermediate agent tool and reasoning steps |
+| `BEEAI_LOG_LEVEL` | `INFO` | Framework log verbosity |
+
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Stage 2: Container Image
+
+The `Dockerfile` uses two stages on `python:3.12-slim-bookworm`:
+
+- **Builder:** Installs `requirements.txt` into `/opt/venv` and compiles `.pyc` bytecode ahead of time so the container starts faster.
+- **Runtime:** Copies `/opt/venv` and `agent_server.py`, switches to non-root user `beeai` (UID `10001`), sets `HOME=/tmp` so read-only root filesystems work, and uses exec-form `ENTRYPOINT` so `SIGTERM` from Kubernetes reaches Python directly.
+
+{/* <!-- embedme python/examples/deployment/kubernetes/Dockerfile --> */}
+```dockerfile title="Dockerfile"
+FROM python:3.12-slim-bookworm AS builder
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+COPY requirements.txt .
+RUN pip install -r requirements.txt \
+    && python -m compileall -q /opt/venv/lib
+
+COPY agent_server.py .
+RUN python -m py_compile /app/agent_server.py
+
+FROM python:3.12-slim-bookworm AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    HOME=/tmp \
+    XDG_CACHE_HOME=/tmp/.cache \
+    PATH="/opt/venv/bin:$PATH"
+
+RUN groupadd --gid 10001 beeai \
+    && useradd --uid 10001 --gid 10001 --shell /usr/sbin/nologin --no-create-home --home-dir /tmp beeai
+
+WORKDIR /app
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /app/agent_server.py /app/agent_server.py
+COPY --from=builder /app/__pycache__ /app/__pycache__
+
+USER 10001:10001
+EXPOSE 9999
+
+ENTRYPOINT ["python", "agent_server.py"]
+
+```
+
+### Build and Test Locally
+
+Build the image and start it on your machine:
+
+```bash
+cd python/examples/deployment/kubernetes
+docker build -t beeai-agent:latest .
+docker run --rm -p 9999:9999 -e OPENAI_API_KEY="$OPENAI_API_KEY" beeai-agent:latest
+```
+
+In another terminal, check both endpoints:
+
+```bash
+curl -i http://127.0.0.1:9999/health
+curl -s http://127.0.0.1:9999/.well-known/agent-card.json | python3 -m json.tool
+```
+
+You should see `HTTP/1.1 200 OK` with `ok` from `/health`, and the `weather-agent` AgentCard whose `supportedInterfaces` URLs are `http://127.0.0.1:9999`. Press `Ctrl+C` to stop the container when done.
+
+---
+
+## Stage 3: Kubernetes Manifests
+
+The deployment uses four YAML files:
+
+- **`configmap.yaml`:** Non-sensitive settings such as `LLM_CHAT_MODEL` and `K8S_SERVICE_NAME`.
+- **`secret.yaml`:** Reference template for `OPENAI_API_KEY` (kept empty in Git).
+- **`deployment.yaml`:** Runs one pod with `readinessProbe` and `livenessProbe` on `/health`, non-root security settings, and a 90-second shutdown window for streaming responses.
+- **`service.yaml`:** Gives the pod a stable cluster DNS address (`beeai-agent.<namespace>.svc.cluster.local:9999`).
+
+### Config and Secret
+
+<CodeGroup>
+
+{/* <!-- embedme python/examples/deployment/kubernetes/configmap.yaml --> */}
+```yaml configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: beeai-agent-config
+  labels:
+    app.kubernetes.io/name: beeai-agent
+data:
+  # Default cloud model (requires OPENAI_API_KEY in beeai-agent-secret).
+  # To use an in-cluster Ollama instance instead, set:
+  #   LLM_CHAT_MODEL: "ollama:granite4:micro"
+  #   OLLAMA_API_BASE: "http://ollama.default.svc.cluster.local:11434"
+  # and remove the OPENAI_API_KEY secretKeyRef from deployment.yaml.
+  LLM_CHAT_MODEL: "openai:gpt-4o-mini"
+  A2A_HOST: "0.0.0.0"
+  A2A_PORT: "9999"
+  A2A_PROTOCOL: "jsonrpc"
+  A2A_MEMORY_MAXSIZE: "100"
+  A2A_SEND_TRAJECTORY: "true"
+  A2A_AGENT_NAME: "weather-agent"
+  A2A_AGENT_DESCRIPTION: "Weather assistant served over the A2A protocol."
+  # Used with POD_NAMESPACE to build http://beeai-agent.<namespace>.svc.cluster.local:9999
+  # for the A2A AgentCard. Set A2A_AGENT_URL explicitly when exposing via Ingress or when
+  # the Service port in service.yaml differs from A2A_PORT.
+  K8S_SERVICE_NAME: "beeai-agent"
+  BEEAI_LOG_LEVEL: "INFO"
+
+```
+
+{/* <!-- embedme python/examples/deployment/kubernetes/secret.yaml --> */}
+```yaml secret.yaml
+# Do not commit real or sample API keys to source control.
+# Do not run `kubectl apply -f .` after creating the Secret, or this file will
+# overwrite OPENAI_API_KEY with an empty string.
+# Create this Secret directly in the cluster instead:
+#   kubectl create secret generic beeai-agent-secret \
+#     --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+# or manage it with External Secrets Operator / Sealed Secrets.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: beeai-agent-secret
+  labels:
+    app.kubernetes.io/name: beeai-agent
+type: Opaque
+stringData:
+  OPENAI_API_KEY: ""
+
+```
+
+</CodeGroup>
+
+<Warning>
+Do not commit real or sample API keys in `secret.yaml`, and do not run `kubectl apply -f .` after creating the Secret (applying `secret.yaml` overwrites `OPENAI_API_KEY` with an empty string). Create the Secret with `kubectl create secret generic`, or manage it with External Secrets Operator or Sealed Secrets.
+</Warning>
+
+### Deployment and Service
+
+<CodeGroup>
+
+{/* <!-- embedme python/examples/deployment/kubernetes/deployment.yaml --> */}
+```yaml deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: beeai-agent
+  labels:
+    app.kubernetes.io/name: beeai-agent
+spec:
+  # Memory and A2A task state live in process memory; keep 1 replica until state is shared.
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: beeai-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: beeai-agent
+    spec:
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: agent
+          image: beeai-agent:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 9999
+          envFrom:
+            - configMapRef:
+                name: beeai-agent-config
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: beeai-agent-secret
+                  key: OPENAI_API_KEY
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+
+```
+
+{/* <!-- embedme python/examples/deployment/kubernetes/service.yaml --> */}
+```yaml service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: beeai-agent
+  labels:
+    app.kubernetes.io/name: beeai-agent
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: beeai-agent
+  ports:
+    - name: http
+      port: 9999
+      targetPort: http
+      protocol: TCP
+
+```
+
+</CodeGroup>
+
+### Deploy and Verify
+
+<Steps>
+  <Step title="Push or load the image">
+  Push `beeai-agent:latest` to your registry and update `image:` in `deployment.yaml`, or load it into a local cluster:
+
+  ```bash
+  kind load docker-image beeai-agent:latest
+  ```
+  </Step>
+
+  <Step title="Create the API key Secret">
+  ```bash
+  kubectl create secret generic beeai-agent-secret \
+    --from-literal=OPENAI_API_KEY="$OPENAI_API_KEY"
+  ```
+  </Step>
+
+  <Step title="Apply the manifests and wait for rollout">
+  ```bash
+  kubectl apply -f configmap.yaml -f deployment.yaml -f service.yaml
+  kubectl rollout status deployment/beeai-agent
+  ```
+  </Step>
+
+  <Step title="Check the live AgentCard">
+  Port-forward the Service and fetch the AgentCard:
+
+  ```bash
+  kubectl port-forward service/beeai-agent 9999:9999
+  curl -s http://127.0.0.1:9999/.well-known/agent-card.json | python3 -m json.tool
+  ```
+
+  Confirm that the `url` of each entry in `supportedInterfaces` is `http://beeai-agent.default.svc.cluster.local:9999` (or uses your target namespace).
+  </Step>
+</Steps>
+
+---
+
+## Stage 4: Ollama and Scaling
+
+### Using Ollama
+
+Because `ChatModel.from_name()` selects the provider from `LLM_CHAT_MODEL`, pointing this image at an in-cluster Ollama service requires no code changes:
+
+1. Pull a model (such as `granite4:micro`) on your Ollama instance.
+2. Update `configmap.yaml`:
+   ```yaml
+   LLM_CHAT_MODEL: "ollama:granite4:micro"
+   OLLAMA_API_BASE: "http://ollama.default.svc.cluster.local:11434"
+   ```
+3. Remove the `OPENAI_API_KEY` entry from `deployment.yaml` and skip creating `beeai-agent-secret`.
+4. Re-apply `configmap.yaml` and `deployment.yaml`.
+
+<Tip>
+Other providers from the [Backend](/modules/backend) module follow the same pattern: change `LLM_CHAT_MODEL` in `configmap.yaml` and pass that provider's credentials in a Secret.
+</Tip>
+
+### Scaling Beyond One Replica
+
+Keep these three constraints in mind when moving from a single-pod deployment to a multi-replica setup:
+
+- **Shared memory and task state:** Both `LRUMemoryManager` and A2A's default `InMemoryTaskStore` keep state inside the Python process, which is why `deployment.yaml` sets `replicas: 1`. Running multiple replicas without shared state splits multi-turn conversations across pods. Before raising `replicas`, replace `MemoryManager` with a shared backend (such as Redis) and configure a persistent A2A `TaskStore` (such as PostgreSQL).
+- **Streaming responses and Ingress:** `A2AServer` returns `503` on `/health` during startup and shutdown, and `terminationGracePeriodSeconds: 90` lets active SSE streams finish on restart. If you expose the agent behind an Ingress controller, set `A2A_AGENT_URL` in `configmap.yaml` to the public URL, disable proxy buffering, and raise the read timeout so long agent turns are not cut off.
+- **Autoscaling metrics:** Agents spend most of their time waiting on LLM and tool network calls, so CPU usage stays low even when a pod is busy. When adding a `HorizontalPodAutoscaler` after externalizing state, scale on memory or in-flight request concurrency instead of CPU, with a conservative scale-down stabilization window so pods are not terminated mid-stream.
+
+<Note>
+If your cluster enforces Kubernetes' `restricted` Pod Security Standard, add `readOnlyRootFilesystem: true`, `capabilities: { drop: ["ALL"] }`, `seccompProfile: { type: RuntimeDefault }`, `automountServiceAccountToken: false`, and an `emptyDir` mounted at `/tmp` to `deployment.yaml`. If you switch `A2A_PROTOCOL` to `grpc`, `A2AServer` serves `grpc.health.v1.Health` on port `9999` and opens port `11000` for the AgentCard.
+</Note>

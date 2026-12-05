@@ -1,0 +1,1 @@
+beeai-framework[a2a]>=0.1.87,<0.2
