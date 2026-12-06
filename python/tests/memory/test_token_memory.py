@@ -140,6 +140,69 @@ async def test_duplicate_messages_are_tracked_independently() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.unit
+async def test_repeated_message_instance_counts_toward_capacity_each_time() -> None:
+    memory = TokenMemory(
+        max_tokens=4,
+        capacity_threshold=1.0,
+        sync_threshold=2,
+        handlers={"estimate": lambda _: 2},
+    )
+    repeated = UserMessage("repeated")
+    newest = UserMessage("newest")
+
+    await memory.add(repeated)
+    await memory.add(repeated)
+
+    assert memory.tokens_used == 4
+
+    await memory.add(newest)
+
+    assert memory.messages == [repeated, newest]
+    assert memory.tokens_used == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_adding_repeated_message_uses_its_synchronized_count() -> None:
+    repeated = UserMessage("repeated")
+    memory = TokenMemory(
+        max_tokens=3,
+        capacity_threshold=1.0,
+        sync_threshold=2,
+        handlers={"estimate": lambda _: 1, "tokenize": lambda _: 2},
+    )
+
+    await memory.add(repeated)
+    await memory.sync()
+    await memory.add(repeated)
+
+    assert memory.messages == [repeated]
+    assert memory.tokens_used == 2
+    assert not memory.is_dirty
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_sync_retains_token_count_for_later_occurrence_of_evicted_message() -> None:
+    repeated = UserMessage("repeated")
+    middle = UserMessage("middle")
+    memory = TokenMemory(
+        max_tokens=4,
+        capacity_threshold=1.0,
+        sync_threshold=2,
+        handlers={"estimate": lambda _: 1, "tokenize": lambda messages: 2 if messages[0] is repeated else 3},
+    )
+
+    await memory.add_many([repeated, middle, repeated])
+    await memory.sync()
+
+    assert memory.messages == [repeated]
+    assert memory.tokens_used == 2
+    assert not memory.is_dirty
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
 async def test_tokens_used_tracks_added_messages() -> None:
     memory = TokenMemory(max_tokens=1000)
     assert memory.tokens_used == 0
