@@ -4,7 +4,7 @@
  */
 
 import express, { Request, Response, Router } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { AnyAgent } from "@/agents/types.js";
 import { Logger } from "@/logger/logger.js";
 import { isApiKeyValid } from "@/internals/helpers/auth.js";
@@ -82,7 +82,7 @@ export class ResponsesAPI {
       clonedAgent.memory.reset();
       await clonedAgent.memory.addMany(messages);
 
-      const responseId = `resp_${uuidv4()}`;
+      const responseId = `resp_${randomUUID()}`;
 
       if (requestBody.stream) {
         res.setHeader("Content-Type", "text/event-stream");
@@ -90,7 +90,7 @@ export class ResponsesAPI {
         res.setHeader("Connection", "keep-alive");
 
         let sequenceNumber = 0;
-        const outputItemId = `msg_${uuidv4()}`;
+        const outputItemId = `msg_${randomUUID()}`;
         let accumulatedText = "";
 
         const sendEvent = (eventType: string, data: { sequence_number?: number }) => {
@@ -281,7 +281,7 @@ export class ResponsesAPI {
 
         const messageOutput: ResponsesMessageOutput = {
           type: "message",
-          id: `msg_${uuidv4()}`,
+          id: `msg_${randomUUID()}`,
           status: "completed",
           role: "assistant",
           content: [messageContent],

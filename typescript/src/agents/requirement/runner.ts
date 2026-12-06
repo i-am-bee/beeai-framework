@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { AgentError } from "@/agents/base.js";
 import { ChatModel, ChatModelInput, ChatModelOutput } from "@/backend/chat.js";
 import { AssistantMessage, Message, ToolMessage } from "@/backend/message.js";
@@ -165,7 +165,7 @@ export class RequirementAgentRunner {
     return new AssistantMessage([
       {
         type: "tool-call",
-        toolCallId: `call_${uuidv4().substring(0, 8)}`,
+        toolCallId: `call_${randomUUID().substring(0, 8)}`,
         toolName: finalAnswer.name,
         input,
       },
@@ -188,7 +188,7 @@ export class RequirementAgentRunner {
 
     for (const toolCall of results) {
       this.state.steps.push({
-        id: uuidv4(),
+        id: randomUUID(),
         iteration: this.state.iteration,
         input: toolCall.input,
         output: toolCall.output,
