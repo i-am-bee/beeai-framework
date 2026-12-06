@@ -4,7 +4,7 @@
  */
 
 import express, { Request, Response, Router } from "express";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 import { AnyAgent } from "@/agents/types.js";
 import { transformRequestMessages } from "./utils.js";
 import { ChatCompletionRequestBody, ChatCompletionResponse } from "./types.js";
@@ -50,7 +50,7 @@ export class ChatCompletionAPI {
       await clonedAgent.memory.addMany(messages);
 
       if (requestBody.stream) {
-        const id = `chatcmpl-${uuidv4()}`;
+        const id = `chatcmpl-${randomUUID()}`;
         res.setHeader("Content-Type", "text/event-stream");
         res.setHeader("Cache-Control", "no-cache");
         res.setHeader("Connection", "keep-alive");
@@ -151,7 +151,7 @@ export class ChatCompletionAPI {
         const result = await clonedAgent.run({ prompt: null });
 
         const response: ChatCompletionResponse = {
-          id: `chatcmpl-${uuidv4()}`,
+          id: `chatcmpl-${randomUUID()}`,
           object: "chat.completion",
           created: Math.floor(Date.now() / 1000),
           model: requestBody.model,

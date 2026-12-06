@@ -16,7 +16,7 @@ import {
 import { Cache } from "@/cache/decoratorCache.js";
 import { AnyToolSchemaLike } from "@/internals/helpers/schema.js";
 import { QdrantClient, QdrantClientParams } from "@qdrant/js-client-rest";
-import { v4 as uuidv4 } from "uuid";
+import { randomUUID } from "node:crypto";
 
 import { z } from "zod";
 import { Emitter } from "@/emitter/emitter.js";
@@ -194,7 +194,7 @@ export class QdrantDatabaseTool extends Tool<
     const client = await this.client();
 
     const points = input.vectors!.map((vector, index) => ({
-      id: input?.ids?.[index] ?? uuidv4(),
+      id: input?.ids?.[index] ?? randomUUID(),
       vector: vector,
       payload: input?.payload?.[index] || {},
     }));
