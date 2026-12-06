@@ -14,10 +14,12 @@ from beeai_framework.adapters.langchain.backend._utils import beeai_tool_to_lc_t
 from beeai_framework.backend import ChatModel, ChatModelError, ChatModelOutput
 from beeai_framework.backend.chat import ChatModelKwargs
 from beeai_framework.backend.constants import ProviderName
-from beeai_framework.backend.types import ChatModelInput, ChatModelUsage
+from beeai_framework.backend.types import ChatModelInput, ChatModelParameters, ChatModelUsage
 from beeai_framework.context import RunContext
 
 __all__ = ["LangChainChatModel"]
+
+_NOT_FORWARDED = {"stop_sequences", "stream"}
 
 
 class LCModelResponse(TypedDict):
@@ -59,9 +61,17 @@ class LangChainChatModel(ChatModel):
         # Stop sequences may differ per call, so set them on a copy to keep the user's own "stop".
         # They cannot be passed only at invoke time: "with_structured_output" does not forward them.
         llm = self._model
+        overrides: dict[str, Any] = {}
         stop = self._stop_sequences(input)
         if stop is not None and hasattr(llm, "stop"):
-            llm = llm.model_copy(update={"stop": stop})
+            overrides["stop"] = stop
+        # Parameters passed on this call (temperature, max_tokens, ...) win over the model-level ones.
+        for key in input.model_fields_set & set(ChatModelParameters.model_fields) - _NOT_FORWARDED:
+            value = getattr(input, key)
+            if value is not None and hasattr(llm, key):
+                overrides[key] = value
+        if overrides:
+            llm = llm.model_copy(update=overrides)
 
         if input.tools:
             tools = [beeai_tool_to_lc_tool(tool) for tool in (input.tools or [])]

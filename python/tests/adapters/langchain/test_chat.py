@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage
 
 from beeai_framework.adapters.langchain.backend.chat import LangChainChatModel
 from beeai_framework.backend.message import UserMessage
-from beeai_framework.backend.types import ChatModelInput
+from beeai_framework.backend.types import ChatModelInput, ChatModelParameters
 from beeai_framework.middleware.trajectory import GlobalTrajectoryMiddleware
 from beeai_framework.tools import tool
 
@@ -230,3 +230,26 @@ def test_prepared_model_carries_the_stop_sequences(call_stop: list[str] | None, 
     # The structured output path does not forward invoke kwargs, so the model itself must hold them.
     assert prepared.first.stop == expected  # type: ignore[attr-defined]
     assert fake.stop == ["END"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_per_call_parameters_reach_the_wrapped_model() -> None:
+    seen: list[tuple[float | None, int | None]] = []
+
+    class _Fake(GenericFakeChatModel):
+        temperature: float | None = None
+        max_tokens: int | None = None
+
+        def _generate(self, *args: Any, **kwargs: Any) -> Any:
+            seen.append((self.temperature, self.max_tokens))
+            return super()._generate(*args, **kwargs)
+
+    lc_model = _Fake(messages=iter([AIMessage(content="a"), AIMessage(content="b")]))
+    model = LangChainChatModel(lc_model, parameters=ChatModelParameters(temperature=0.2, max_tokens=50))
+
+    await model.run([UserMessage("hi")], temperature=0.9, max_tokens=7)
+    await model.run([UserMessage("hi")])
+
+    assert seen == [(0.9, 7), (0.2, 50)]
+    assert lc_model.temperature == 0.2
