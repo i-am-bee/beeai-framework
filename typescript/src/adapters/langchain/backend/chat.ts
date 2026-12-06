@@ -58,6 +58,17 @@ function toFinishReason(metadata?: Record<string, unknown>): ChatModelFinishReas
   return FINISH_REASONS[raw.toLowerCase()] ?? "other";
 }
 
+const SAMPLING_PARAMETERS = [
+  "temperature",
+  "maxTokens",
+  "topP",
+  "topK",
+  "frequencyPenalty",
+  "presencePenalty",
+  "seed",
+  "n",
+] as const;
+
 export class LangChainChatModel extends ChatModel {
   public readonly emitter: ChatModelEmitter;
 
@@ -82,12 +93,13 @@ export class LangChainChatModel extends ChatModel {
 
   protected async _create(input: ChatModelInput, run: RunContext<this>): Promise<ChatModelOutput> {
     const preparedInput = this.prepareInput(input, run);
+    const llm = preparedInput.llm;
     const response =
-      input.tools?.length && this.lcLLM.bindTools
-        ? await this.lcLLM
+      input.tools?.length && llm.bindTools
+        ? await llm
             .bindTools(await this.prepareTools(input))
             .invoke(preparedInput.messages, preparedInput.options)
-        : await this.lcLLM.invoke(preparedInput.messages, preparedInput.options);
+        : await llm.invoke(preparedInput.messages, preparedInput.options);
 
     return this.prepareOutput(response);
   }
@@ -98,12 +110,13 @@ export class LangChainChatModel extends ChatModel {
   ): AsyncGenerator<ChatModelOutput> {
     const preparedInput = this.prepareInput(input, run);
 
+    const llm = preparedInput.llm;
     const stream =
-      input.tools?.length && this.lcLLM.bindTools
-        ? await this.lcLLM
+      input.tools?.length && llm.bindTools
+        ? await llm
             .bindTools(await this.prepareTools(input))
             .stream(preparedInput.messages, preparedInput.options)
-        : await this.lcLLM.stream(preparedInput.messages, preparedInput.options);
+        : await llm.stream(preparedInput.messages, preparedInput.options);
 
     for await (const response of stream) {
       const chunk = this.prepareOutput(response);
@@ -134,7 +147,27 @@ export class LangChainChatModel extends ChatModel {
       tool_choice: input.toolChoice instanceof Tool ? input.toolChoice.name : input.toolChoice,
     };
 
-    return { messages, options };
+    return { messages, options, llm: this.withParameters(input) };
+  }
+
+  protected withParameters(input: ChatModelInput): BaseChatModel {
+    const overrides: Record<string, unknown> = {};
+    for (const name of SAMPLING_PARAMETERS) {
+      const value = input[name] ?? this.parameters[name];
+      if (value !== undefined && name in this.lcLLM) {
+        overrides[name] = value;
+      }
+    }
+    if (Object.keys(overrides).length === 0) {
+      return this.lcLLM;
+    }
+
+    // LangChain JS has no model_copy; chat models keep their constructor arguments in lc_kwargs.
+    const lcKwargs = (this.lcLLM as unknown as { lc_kwargs?: Record<string, unknown> }).lc_kwargs;
+    return new (this.lcLLM.constructor as new (fields: Record<string, unknown>) => BaseChatModel)({
+      ...lcKwargs,
+      ...overrides,
+    });
   }
 
   protected prepareOutput(output: AIMessageChunk) {
@@ -158,8 +191,8 @@ export class LangChainChatModel extends ChatModel {
     input: ChatModelObjectInput<T>,
     run: RunContext<this>,
   ): Promise<ChatModelObjectOutput<T>> {
-    const { messages, options } = this.prepareInput(input, run);
-    const { raw, parsed } = await this.lcLLM
+    const { messages, options, llm } = this.prepareInput(input, run);
+    const { raw, parsed } = await llm
       .withStructuredOutput<any>(input.schema, {
         method: "jsonSchema",
         strict: false,
