@@ -13,7 +13,7 @@ from langchain_core.outputs import ChatGenerationChunk
 
 from beeai_framework.adapters.langchain.backend.chat import LangChainChatModel
 from beeai_framework.backend.message import AnyMessage, UserMessage
-from beeai_framework.backend.types import ChatModelInput
+from beeai_framework.backend.types import ChatModelInput, ChatModelParameters
 from beeai_framework.middleware.trajectory import GlobalTrajectoryMiddleware
 from beeai_framework.tools import tool
 
@@ -409,3 +409,26 @@ async def test_stream_completes_a_tool_call_without_arguments(with_tools: bool) 
     output = await model.run([UserMessage("What time is it?")], stream=True, tools=[now] if with_tools else None)
 
     assert [(call.id, call.tool_name, call.args) for call in output.get_tool_calls()] == [("toolu_1", "now", "{}")]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_per_call_parameters_reach_the_wrapped_model() -> None:
+    seen: list[tuple[float | None, int | None]] = []
+
+    class _Fake(GenericFakeChatModel):
+        temperature: float | None = None
+        max_tokens: int | None = None
+
+        def _generate(self, *args: Any, **kwargs: Any) -> Any:
+            seen.append((self.temperature, self.max_tokens))
+            return super()._generate(*args, **kwargs)
+
+    lc_model = _Fake(messages=iter([AIMessage(content="a"), AIMessage(content="b")]))
+    model = LangChainChatModel(lc_model, parameters=ChatModelParameters(temperature=0.2, max_tokens=50))
+
+    await model.run([UserMessage("hi")], temperature=0.9, max_tokens=7)
+    await model.run([UserMessage("hi")])
+
+    assert seen == [(0.9, 7), (0.2, 50)]
+    assert lc_model.temperature == 0.2
