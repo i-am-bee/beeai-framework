@@ -81,6 +81,60 @@ describe("LangChain chat adapter stop sequences", () => {
   });
 });
 
+describe("LangChain chat adapter sampling parameters", () => {
+  class FakeModel extends FakeListChatModel {
+    temperature?: number;
+    maxTokens?: number;
+    constructor(
+      fields: ConstructorParameters<typeof FakeListChatModel>[0] & Record<string, unknown>,
+    ) {
+      super(fields);
+      this.temperature = fields.temperature as number | undefined;
+      this.maxTokens = fields.maxTokens as number | undefined;
+    }
+  }
+
+  const seen = async (
+    lcFields: Record<string, unknown>,
+    parameters: Record<string, unknown>,
+    input: Record<string, unknown> = {},
+  ) => {
+    const llm = new FakeModel({ responses: ["hi"], ...lcFields });
+    const generate = vi.spyOn(FakeListChatModel.prototype, "_generate");
+    onTestFinished(() => generate.mockRestore());
+    const model = new LangChainChatModel(llm, parameters);
+    await model.create({ messages: [new UserMessage("x")], ...input });
+    const used = generate.mock.contexts[0] as FakeModel;
+    return { used, llm };
+  };
+
+  it("applies model-level parameters to a copy and leaves the original untouched", async () => {
+    const { used, llm } = await seen({ temperature: 0.9 }, { temperature: 0.1, maxTokens: 5 });
+    expect(used.temperature).toBe(0.1);
+    expect(used.maxTokens).toBe(5);
+    expect(used).not.toBe(llm);
+    expect(llm.temperature).toBe(0.9);
+    expect(llm.maxTokens).toBeUndefined();
+  });
+
+  it("lets per-call values win over model-level ones", async () => {
+    const { used } = await seen({}, { temperature: 0.1 }, { temperature: 0.7 });
+    expect(used.temperature).toBe(0.7);
+  });
+
+  it("ignores parameters the LangChain model has no field for", async () => {
+    const { used, llm } = await seen({}, { topK: 3 });
+    expect(used).toBe(llm);
+    expect(used).not.toHaveProperty("topK");
+  });
+
+  it("keeps the LangChain model's own settings when nothing is overridden", async () => {
+    const { used, llm } = await seen({ temperature: 0.9 }, {});
+    expect(used).toBe(llm);
+    expect(used.temperature).toBe(0.9);
+  });
+});
+
 describe("LangChain chat adapter tools", () => {
   const weather = new DynamicTool({
     name: "weather",
