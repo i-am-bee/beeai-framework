@@ -109,6 +109,7 @@ class LangChainChatModel(ChatModel):
         message = response["output"]
         usage_metadata: dict[str, Any] = getattr(message, "usage_metadata", None) or {}
         input_token_details: dict[str, int] = usage_metadata.get("input_token_details") or {}
+        output_token_details: dict[str, int] = usage_metadata.get("output_token_details") or {}
         response_metadata: dict[str, Any] = message.response_metadata or {}
         return ChatModelOutput(
             output=to_beeai_messages([message]),
@@ -122,6 +123,7 @@ class LangChainChatModel(ChatModel):
                 prompt_tokens=usage_metadata.get("input_tokens") or 0,
                 completion_tokens=usage_metadata.get("output_tokens") or 0,
                 total_tokens=usage_metadata.get("total_tokens") or 0,
+                reasoning_tokens=output_token_details.get("reasoning") or 0,
                 cached_prompt_tokens=input_token_details.get("cache_read") or 0,
                 # langchain-anthropic reports cache writes by TTL and sets "cache_creation" to 0 then.
                 cached_creation_tokens=input_token_details.get("cache_creation")
