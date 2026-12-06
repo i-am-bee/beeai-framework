@@ -62,6 +62,7 @@ class ChatModelUsage(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    reasoning_tokens: int = 0
     cached_prompt_tokens: int = 0
     cached_creation_tokens: int = 0
 
@@ -69,6 +70,7 @@ class ChatModelUsage(BaseModel):
         self.prompt_tokens += other.prompt_tokens
         self.completion_tokens += other.completion_tokens
         self.total_tokens += other.total_tokens
+        self.reasoning_tokens += other.reasoning_tokens
         self.cached_prompt_tokens += other.cached_prompt_tokens
         self.cached_creation_tokens += other.cached_creation_tokens
         return self
@@ -207,6 +209,7 @@ class ChatModelOutput(RunnableOutput):
             total_tokens=max(self.usage.total_tokens, other.usage.total_tokens),
             prompt_tokens=max(self.usage.prompt_tokens, other.usage.prompt_tokens),
             completion_tokens=max(self.usage.completion_tokens, other.usage.completion_tokens),
+            reasoning_tokens=max(self.usage.reasoning_tokens, other.usage.reasoning_tokens),
             cached_prompt_tokens=max(self.usage.cached_prompt_tokens, other.usage.cached_prompt_tokens),
             cached_creation_tokens=max(self.usage.cached_creation_tokens, other.usage.cached_creation_tokens),
         )

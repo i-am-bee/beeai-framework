@@ -75,3 +75,30 @@ def test_from_chunks_keeps_message_id() -> None:
     assert len(result.output) == 1
     assert result.output[0].text == "Hello"
     assert result.output[0].id == "msg-1"
+
+
+@pytest.mark.unit
+def test_parse_litellm_usage_keeps_reasoning_tokens() -> None:
+    from litellm.types.utils import CompletionTokensDetailsWrapper, Usage
+
+    from beeai_framework.adapters.litellm.utils import parse_chat_model_usage
+
+    usage = Usage(
+        prompt_tokens=10,
+        completion_tokens=50,
+        total_tokens=60,
+        completion_tokens_details=CompletionTokensDetailsWrapper(reasoning_tokens=32),
+    )
+
+    assert parse_chat_model_usage(usage).reasoning_tokens == 32
+    assert parse_chat_model_usage(Usage(prompt_tokens=1, completion_tokens=2, total_tokens=3)).reasoning_tokens == 0
+
+
+@pytest.mark.unit
+def test_usage_merge_and_output_merge_keep_reasoning_tokens() -> None:
+    assert ChatModelUsage(reasoning_tokens=5).merge(ChatModelUsage(reasoning_tokens=7)).reasoning_tokens == 12
+
+    target = ChatModelOutput(output=[AssistantMessage("Hello")], usage=ChatModelUsage(reasoning_tokens=3))
+    target.merge(ChatModelOutput(output=[], usage=ChatModelUsage(reasoning_tokens=9)))
+
+    assert target.usage.reasoning_tokens == 9

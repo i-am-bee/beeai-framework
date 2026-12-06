@@ -96,6 +96,25 @@ def test_transform_output_reports_cached_tokens() -> None:
 
 
 @pytest.mark.unit
+def test_transform_output_reports_reasoning_tokens() -> None:
+    model = LangChainChatModel(GenericFakeChatModel(messages=iter([])))
+    message = AIMessage(
+        content="hi",
+        usage_metadata={
+            "input_tokens": 100,
+            "output_tokens": 50,
+            "total_tokens": 150,
+            "output_token_details": {"reasoning": 32},
+        },
+    )
+
+    output = model._transform_output({"output": message, "output_structured": None})  # type: ignore[typeddict-item]
+
+    assert output.usage is not None
+    assert output.usage.reasoning_tokens == 32
+
+
+@pytest.mark.unit
 def test_transform_output_reports_anthropic_cache_writes_by_ttl() -> None:
     model = LangChainChatModel(GenericFakeChatModel(messages=iter([])))
     message = AIMessage(
