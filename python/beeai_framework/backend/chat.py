@@ -453,6 +453,10 @@ class ChatModel(Runnable[ChatModelOutput]):
         """
         raise NotImplementedError
 
+    def _merge_stream_chunks(self, chunks: list[ChatModelOutput]) -> ChatModelOutput:
+        """Aggregate streamed chunks, including those replayed from the cache."""
+        return ChatModelOutput.from_chunks(chunks)
+
     @property
     def requires_guided_tool_schema_enum(self) -> bool:
         """Whether guided tool schemas need tool names expressed as singleton enums."""
@@ -623,7 +627,7 @@ class ChatModel(Runnable[ChatModelOutput]):
                     break
 
             await cache.set(chunks)
-            result = ChatModelOutput.from_chunks(chunks)
+            result = self._merge_stream_chunks(chunks)
         else:
             if cache_hit:
                 result = cache_hit[0].model_copy()
