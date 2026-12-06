@@ -46,7 +46,6 @@ class DeepEvalLLM(DeepEvalBaseLLM):
             [input_msg],
             response_format=schema.model_json_schema(mode="serialization") if schema is not None else None,
             stream=False,
-            temperature=0,
         ).middleware(
             GlobalTrajectoryMiddleware(
                 pretty=True,
