@@ -417,7 +417,8 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
 
         await self.emitter.emit("before_fetch", BeforeFetchEvent(url=str(url), input=input_dict))
         try:
-            async with httpx.AsyncClient() as client:
+            # An operation can take far longer than httpx's default 5-second read timeout.
+            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0, read=None)) as client:
                 response = await client.request(
                     method=method,
                     url=str(url),
