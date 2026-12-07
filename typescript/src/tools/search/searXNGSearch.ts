@@ -86,7 +86,7 @@ export class SearXNGTool extends Tool<
     });
 
     const baseUrl = this.options.baseUrl || parseEnv("SEARXNG_BASE_URL", z.string());
-    const url = `${baseUrl}?${decodeURIComponent(params.toString())}`;
+    const url = `${baseUrl}?${params.toString()}`;
     const response = await fetch(url, {
       signal: run.signal,
     });
