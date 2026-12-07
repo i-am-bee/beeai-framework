@@ -1,6 +1,9 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
+import time
+
 import pytest
 
 pytest.importorskip("wikipediaapi", reason="Optional module [wikipedia] not installed.")
@@ -55,3 +58,36 @@ async def test_alternate_language() -> None:
     assert isinstance(result, WikipediaToolOutput)
     print(result.get_text_content())
     assert "Les abeilles (Anthophila) forment un clade d'insectes" in result.get_text_content()
+
+
+class _SlowPage:
+    title = "Bee"
+    summary = "Bees are winged insects."
+    text = summary
+    fullurl = "https://en.wikipedia.org/wiki/Bee"
+    langlinks: dict[str, "_SlowPage"] = {}  # noqa: RUF012
+
+    def exists(self) -> bool:
+        return True
+
+
+class _SlowClient:
+    def page(self, title: str) -> _SlowPage:
+        time.sleep(0.5)  # a blocking HTTP request, like wikipediaapi's
+        return _SlowPage()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_does_not_block_event_loop() -> None:
+    tool = WikipediaTool()
+    tool.client = _SlowClient()
+
+    task = asyncio.ensure_future(tool.run(input=WikipediaToolInput(query="bee")))
+    start = time.perf_counter()
+    await asyncio.sleep(0.05)
+    stalled = time.perf_counter() - start
+
+    result = await task
+    assert "Bees are winged" in result.get_text_content()
+    assert stalled < 0.3
