@@ -27,6 +27,7 @@ from beeai_framework.backend import (
     AnyMessage,
     AssistantMessage,
     ChatModel,
+    ChatModelNewTokenEvent,
     ChatModelOutput,
     CustomMessage,
     UserMessage,
@@ -35,6 +36,7 @@ from beeai_framework.backend.errors import ChatModelError
 from beeai_framework.backend.types import ChatModelInput
 from beeai_framework.cache import SlidingCache, UnconstrainedCache
 from beeai_framework.context import RunContext
+from beeai_framework.emitter import EventMeta
 from beeai_framework.errors import AbortError
 from beeai_framework.tools import tool
 from beeai_framework.utils import AbortSignal
@@ -410,3 +412,55 @@ async def test_cache_separates_response_formats_with_the_same_name(chat_messages
     assert isinstance(first.output_structured, first_schema)
     assert isinstance(second.output_structured, second_schema)
     assert await model.cache.size() == 2
+
+
+class WordStreamModel(ChatModel):
+    """Streams a fixed sentence word by word and records how often the provider was called."""
+
+    model_id = "word_stream_model"
+    # pyrefly: ignore [bad-override]
+    provider_id = "ollama"
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.calls = 0
+        self.closed = 0
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create(self, input: ChatModelInput, _: RunContext) -> ChatModelOutput:
+        raise NotImplementedError
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create_stream(self, input: ChatModelInput, _: RunContext) -> AsyncGenerator[ChatModelOutput]:
+        self.calls += 1
+        try:
+            for word in ["Hello", " world", ",", " how", " are", " you?"]:
+                yield ChatModelOutput(output=[AssistantMessage(word)])
+        finally:
+            self.closed += 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cache_skips_a_stream_aborted_by_a_listener() -> None:
+    model = WordStreamModel(cache=UnconstrainedCache())
+    messages: list[AnyMessage] = [UserMessage("hi")]
+
+    async def stop_after_world(data: ChatModelNewTokenEvent, _: EventMeta) -> None:
+        if "world" in data.value.get_text_content():
+            data.abort()
+
+    aborted = await model.run(messages, stream=True).on("new_token", stop_after_world)
+    assert aborted.get_text_content() == "Hello world"
+    assert model.closed == 1
+    assert await model.cache.size() == 0
+
+    complete = await model.run(messages, stream=True)
+    assert complete.get_text_content() == "Hello world, how are you?"
+    assert model.calls == 2
+
+    # An abort while replaying a cache hit must not replace the complete entry.
+    await model.run(messages, stream=True).on("new_token", stop_after_world)
+    replayed = await model.run(messages, stream=True)
+    assert replayed.get_text_content() == "Hello world, how are you?"
+    assert model.calls == 2
