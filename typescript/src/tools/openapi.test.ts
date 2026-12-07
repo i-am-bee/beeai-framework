@@ -6,6 +6,8 @@
 import { ToolError } from "@/tools/base.js";
 import { OpenAPITool } from "@/tools/openapi.js";
 import { verifyDeserialization } from "@tests/e2e/utils.js";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
 const openApiSchema =
   '{\
@@ -122,6 +124,30 @@ describe("OpenAPI Tool", () => {
       expect(new Headers(customOptions.headers).get("X-Test")).toBe("1");
     },
   );
+
+  it("sends PATCH operations with an uppercase method a server accepts", async () => {
+    const server = createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ method: req.method }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const schema = JSON.parse(openApiSchema);
+      schema.servers = [{ url: `http://127.0.0.1:${port}` }];
+      schema.paths["/fact"].patch = {
+        operationId: "patchFact",
+        requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+        responses: {},
+      };
+      const tool = new OpenAPITool({ openApiSchema: JSON.stringify(schema) });
+
+      const output = await tool.run({ path: "/fact", method: "patch", body: { fact: "x" } });
+      expect(JSON.parse(output.result)).toEqual({ method: "PATCH" });
+    } finally {
+      server.close();
+    }
+  });
 
   it("includes the response body in the HTTP error", async () => {
     vi.stubGlobal(

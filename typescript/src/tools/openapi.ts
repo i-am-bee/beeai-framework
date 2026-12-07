@@ -236,7 +236,9 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
       ...this.options.fetchOptions,
       signal: AbortSignal.any([run.signal, this.options.fetchOptions?.signal].filter(isTruthy)),
       body: input.body !== undefined ? JSON.stringify(input.body) : undefined,
-      method: input.method.toLowerCase(),
+      // fetch only normalizes the case of DELETE, GET, HEAD, OPTIONS, POST and PUT;
+      // a lowercase "patch" goes out as is and servers reject it.
+      method: input.method.toUpperCase(),
       headers,
     };
     await run.emitter.emit("beforeFetch", { options: options, url: url });
