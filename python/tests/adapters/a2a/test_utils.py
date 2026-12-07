@@ -16,7 +16,14 @@ from beeai_framework.adapters.a2a.agents._utils import (
     convert_a2a_to_framework_message,
     convert_to_a2a_message,
 )
-from beeai_framework.backend.message import AnyMessage, AssistantMessage, UserMessage
+from beeai_framework.backend.message import (
+    AnyMessage,
+    AssistantMessage,
+    MessageFileContent,
+    MessageImageContent,
+    MessageTextContent,
+    UserMessage,
+)
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n"
 PNG_BASE64 = base64.b64encode(PNG_BYTES).decode("ascii")
@@ -187,3 +194,44 @@ def test_a2a_message_is_updated_in_place() -> None:
     assert result.task_id == "task-1"
     assert list(result.reference_task_ids) == ["task-1"]
     assert MessageToDict(result.metadata) == {"source": "user", "extra": True}
+
+
+@pytest.mark.unit
+def test_framework_message_files_and_images_are_sent_as_parts() -> None:
+    message = UserMessage(
+        [
+            MessageTextContent(text="Describe these"),
+            MessageFileContent(file_data=PNG_BASE64, format="image/png", filename="logo.png"),
+            MessageFileContent(file_data="data:application/pdf;base64,JVBERi0=", format="application/pdf"),
+            MessageImageContent(image_url={"url": "https://example.com/photo.jpg"}),
+        ]
+    )
+
+    parts = list(convert_to_a2a_message(message).parts)
+
+    assert [part.WhichOneof("content") for part in parts] == ["text", "raw", "url", "url"]
+    assert parts[0].text == "Describe these"
+    assert parts[1].raw == PNG_BYTES
+    assert (parts[1].media_type, parts[1].filename) == ("image/png", "logo.png")
+    assert parts[2].url == "data:application/pdf;base64,JVBERi0="
+    assert parts[2].media_type == "application/pdf"
+    assert parts[3].url == "https://example.com/photo.jpg"
+
+
+@pytest.mark.unit
+def test_framework_message_file_round_trips() -> None:
+    message = UserMessage([MessageFileContent(file_data=PNG_BASE64, format="image/png", filename="logo.png")])
+
+    result = convert_a2a_to_framework_message(convert_to_a2a_message(message))
+
+    assert _file_payload(result) == {"file_data": PNG_BASE64, "format": "image/png", "filename": "logo.png"}
+
+
+@pytest.mark.unit
+def test_framework_message_adjacent_texts_stay_one_part() -> None:
+    message = UserMessage([MessageTextContent(text="Hello "), MessageTextContent(text="world")])
+
+    parts = list(convert_to_a2a_message(message).parts)
+
+    assert [part.WhichOneof("content") for part in parts] == ["text"]
+    assert parts[0].text == "Hello world"

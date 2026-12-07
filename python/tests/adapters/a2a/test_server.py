@@ -16,7 +16,14 @@ import beeai_framework.adapters.a2a.serve.server as a2a_server
 from beeai_framework.adapters.a2a.agents import A2AAgent
 from beeai_framework.adapters.a2a.serve.server import A2AServer, A2AServerConfig, A2AServerMetadata
 from beeai_framework.agents.requirement import RequirementAgent
-from beeai_framework.backend import AnyMessage, AssistantMessage
+from beeai_framework.backend import (
+    AnyMessage,
+    AssistantMessage,
+    CustomMessageContent,
+    MessageFileContent,
+    MessageTextContent,
+    UserMessage,
+)
 from beeai_framework.emitter import Emitter
 from beeai_framework.memory import UnconstrainedMemory
 from beeai_framework.runnable import AnyRunnable, Runnable, RunnableOutput, runnable_entry
@@ -144,3 +151,32 @@ async def test_app_reports_health_and_closes_the_handler(monkeypatch: pytest.Mon
         assert (await client.get("/health")).status_code == 503
 
     assert closed == [True]
+
+
+async def test_a2a_agent_sends_files_to_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+    llm = ScriptedChatModel([[final_answer_message("a PNG")]])
+
+    async def clone(self: ScriptedChatModel) -> ScriptedChatModel:
+        return self  # the server clones the agent per request, keep the inputs observable
+
+    monkeypatch.setattr(ScriptedChatModel, "clone", clone)
+    apps: list[Starlette] = []
+    monkeypatch.setattr(a2a_server.uvicorn, "run", lambda app, **_: apps.append(app))
+    agent = RequirementAgent(llm=llm, memory=UnconstrainedMemory())
+    A2AServer(config=A2AServerConfig(protocol="jsonrpc")).register(agent, url=BASE_URL).serve()
+
+    file = MessageFileContent(file_data="iVBORw0KGgo=", format="image/png", filename="logo.png")
+    async with serve(apps[0]) as client:
+        card = await a2a_client.A2ACardResolver(client, BASE_URL).get_agent_card()
+        remote = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+        response = await remote.run(
+            [UserMessage([MessageTextContent(text="What is this?"), file])], httpx_client=client
+        )
+
+    assert response.last_message.text == "a PNG"
+    received = llm.inputs[0].messages[-1]
+    assert "What is this?" in received.text
+    files = [content.model_dump() for content in received.content if isinstance(content, CustomMessageContent)]
+    assert files == [
+        {"type": "file", "file": {"file_data": "iVBORw0KGgo=", "format": "image/png", "filename": "logo.png"}}
+    ]
