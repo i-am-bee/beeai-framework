@@ -161,3 +161,23 @@ describe("ChatModelOutput usage merging", () => {
     });
   });
 });
+
+describe("ChatModel createStructure retries", () => {
+  it.each([
+    [undefined, 2],
+    [0, 1],
+    [2, 3],
+  ])("honours maxRetries=%s", async (maxRetries, expectedCalls) => {
+    const model = new TestChatModel();
+    const spy = vi.spyOn(model, "_create");
+
+    await expect(
+      model.createStructure({
+        schema: z.object({ answer: z.string() }),
+        messages: [new UserMessage("hi")],
+        maxRetries,
+      }),
+    ).rejects.toThrow();
+    expect(spy).toHaveBeenCalledTimes(expectedCalls);
+  });
+});
