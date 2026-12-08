@@ -181,6 +181,8 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
                     ],
                 )
             ).create(self._agent_card)
+            # releases what the transport opened (e.g. a gRPC channel); a shared httpx client stays open
+            await stack.enter_async_context(client)
 
             a2a_context = kwargs.get("a2a_context")
             if self._agent_card.capabilities.extended_agent_card:

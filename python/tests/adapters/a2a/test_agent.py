@@ -215,3 +215,47 @@ async def test_run_reports_errors_from_the_agent() -> None:
     async with serve(card, handler) as client:
         with pytest.raises(AgentError):
             await agent.run("Hello", httpx_client=client, task_id="unknown-task")
+
+
+def record_closed_clients(monkeypatch: pytest.MonkeyPatch) -> list[a2a_client.BaseClient]:
+    closed: list[a2a_client.BaseClient] = []
+    close = a2a_client.BaseClient.close
+
+    async def record_close(self: a2a_client.BaseClient) -> None:
+        closed.append(self)
+        await close(self)
+
+    monkeypatch.setattr(a2a_client.BaseClient, "close", record_close)
+    return closed
+
+
+async def test_run_closes_the_a2a_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def handler(context: RequestContext, event_queue: EventQueue) -> None:
+        await event_queue.enqueue_event(new_text_message("Hi there", context_id=context.context_id))
+
+    closed = record_closed_clients(monkeypatch)
+    card = make_card()
+    agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+
+    async with serve(card, handler) as client:
+        await agent.run("Hello", httpx_client=client)
+        response = await agent.run("Hello again", httpx_client=client)
+
+    # one client per run, and the shared httpx client is still usable for the second one
+    assert len(closed) == 2
+    assert response.last_message.text == "Hi there"
+
+
+async def test_run_closes_the_a2a_client_when_the_request_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def handler(context: RequestContext, event_queue: EventQueue) -> None:
+        raise AssertionError("the request must be rejected before it reaches the executor")
+
+    closed = record_closed_clients(monkeypatch)
+    card = make_card()
+    agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+
+    async with serve(card, handler) as client:
+        with pytest.raises(AgentError):
+            await agent.run("Hello", httpx_client=client, task_id="unknown-task")
+
+    assert len(closed) == 1
