@@ -593,3 +593,22 @@ async def test_non_success_error_truncates_long_body(monkeypatch: pytest.MonkeyP
     assert "502" in message
     assert "<html>xxx" in message
     assert "x" * 600 not in message
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_operation_request_has_no_read_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Operations can take longer than httpx's default 5-second read timeout; the
+    # TypeScript OpenAPITool's fetch has none either.
+    timeouts: list[httpx.Timeout] = []
+
+    async def fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: object) -> httpx.Response:
+        timeouts.append(self.timeout)
+        return httpx.Response(200, text="pong", request=httpx.Request(method, url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
+    tool = OpenAPITool.from_schema(_schema("https://example.invalid", "/ping", {"operationId": "ping"}))[0]
+    await tool.run({})
+
+    assert len(timeouts) == 1
+    assert timeouts[0].read is None
