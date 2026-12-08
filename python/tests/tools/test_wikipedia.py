@@ -81,6 +81,7 @@ class _SlowClient:
 @pytest.mark.asyncio
 async def test_does_not_block_event_loop() -> None:
     tool = WikipediaTool()
+    # pyrefly: ignore [bad-assignment]
     tool.client = _SlowClient()
 
     task = asyncio.ensure_future(tool.run(input=WikipediaToolInput(query="bee")))
