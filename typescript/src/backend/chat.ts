@@ -471,7 +471,7 @@ Validation Errors: {{errors}}`,
       },
       config: {
         signal: run.signal,
-        maxRetries: input?.maxRetries || 1,
+        maxRetries: input?.maxRetries ?? 1,
       },
     }).get();
   }
