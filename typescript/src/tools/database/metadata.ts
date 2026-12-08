@@ -54,7 +54,8 @@ function getMetadataQuery(provider: Provider, schema?: string): string {
           SELECT t.table_name AS tableName, c.column_name AS columnName, 
                  c.data_type AS dataType
           FROM information_schema.tables t
-          JOIN information_schema.columns c ON t.table_name = c.table_name
+          JOIN information_schema.columns c
+            ON t.table_schema = c.table_schema AND t.table_name = c.table_name
           WHERE t.table_schema = DATABASE();
         `;
 
@@ -63,7 +64,8 @@ function getMetadataQuery(provider: Provider, schema?: string): string {
           SELECT t.table_name AS "tableName", c.column_name AS "columnName", 
                  c.data_type AS "dataType"
           FROM information_schema.tables t
-          JOIN information_schema.columns c ON t.table_name = c.table_name
+          JOIN information_schema.columns c
+            ON t.table_schema = c.table_schema AND t.table_name = c.table_name
           WHERE t.table_schema = lower('${schemaName}');
         `;
 
@@ -84,7 +86,7 @@ function getMetadataQuery(provider: Provider, schema?: string): string {
           SELECT t.tabname AS "tableName", c.colname AS "columnName", 
                  c.typename AS "dataType"
           FROM SYSCAT.TABLES t
-          JOIN SYSCAT.COLUMNS c ON t.tabname = c.tabname
+          JOIN SYSCAT.COLUMNS c ON t.tabschema = c.tabschema AND t.tabname = c.tabname
           WHERE t.tabschema = upper('${schemaName}');
         `;
 
@@ -104,7 +106,7 @@ function getMetadataQuery(provider: Provider, schema?: string): string {
           SELECT t.table_name AS "tableName", c.column_name AS "columnName", 
                  c.data_type AS "dataType"
           FROM all_tables t
-          JOIN all_tab_columns c ON t.table_name = c.table_name
+          JOIN all_tab_columns c ON t.owner = c.owner AND t.table_name = c.table_name
           WHERE t.owner = upper('${schemaName}');
         `;
 
