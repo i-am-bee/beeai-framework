@@ -16,8 +16,10 @@ import beeai_framework.adapters.a2a.serve.server as a2a_server
 from beeai_framework.adapters.a2a.agents import A2AAgent
 from beeai_framework.adapters.a2a.serve.server import A2AServer, A2AServerConfig, A2AServerMetadata
 from beeai_framework.agents.requirement import RequirementAgent
-from beeai_framework.backend import AnyMessage
+from beeai_framework.backend import AnyMessage, AssistantMessage
+from beeai_framework.emitter import Emitter
 from beeai_framework.memory import UnconstrainedMemory
+from beeai_framework.runnable import AnyRunnable, Runnable, RunnableOutput, runnable_entry
 from tests.agents._scripted import ScriptedChatModel, final_answer_message, tool_call_message, weather_tool
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
@@ -33,11 +35,28 @@ def make_agent() -> RequirementAgent:
     return RequirementAgent(llm=ScriptedChatModel(responses * 2), tools=[weather_tool], memory=UnconstrainedMemory())
 
 
-def build_app(monkeypatch: pytest.MonkeyPatch, config: A2AServerConfig, metadata: A2AServerMetadata) -> Starlette:
+class Transcript(Runnable[RunnableOutput]):
+    """Replies with the text of every message it receives."""
+
+    @property
+    def emitter(self) -> Emitter:
+        return Emitter.root().child(namespace=["transcript"], creator=self)
+
+    @runnable_entry
+    async def run(self, input: list[AnyMessage], /, **kwargs: Any) -> RunnableOutput:
+        return RunnableOutput(output=[AssistantMessage(" | ".join(message.text for message in input))])
+
+
+def build_app(
+    monkeypatch: pytest.MonkeyPatch,
+    config: A2AServerConfig,
+    metadata: A2AServerMetadata,
+    runnable: AnyRunnable | None = None,
+) -> Starlette:
     """Returns the app that A2AServer.serve hands to uvicorn."""
     apps: list[Starlette] = []
     monkeypatch.setattr(a2a_server.uvicorn, "run", lambda app, **_: apps.append(app))
-    A2AServer(config=config).register(make_agent(), **metadata).serve()
+    A2AServer(config=config).register(runnable or make_agent(), **metadata).serve()
     return apps[0]
 
 
@@ -66,6 +85,19 @@ async def test_app_serves_a2a_clients(protocol: str, monkeypatch: pytest.MonkeyP
 
     assert response.last_message.text == "sunny in Prague"
     assert response.event.status_update.status.state == a2a_types.TaskState.TASK_STATE_COMPLETED
+
+
+async def test_app_keeps_the_conversation_with_a_served_runnable(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = build_app(monkeypatch, A2AServerConfig(protocol="jsonrpc"), {"url": BASE_URL}, Transcript())
+
+    async with serve(app) as client:
+        card = await a2a_client.A2ACardResolver(client, BASE_URL).get_agent_card()
+        agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+        await agent.run("Hello", httpx_client=client)
+        response = await agent.run("Again", httpx_client=client)
+
+    assert response.last_message.text == "Hello | Hello | Again"
+    assert not response.event.message.task_id
 
 
 async def test_app_serves_v0_3_clients(monkeypatch: pytest.MonkeyPatch) -> None:
