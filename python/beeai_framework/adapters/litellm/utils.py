@@ -128,6 +128,7 @@ def parse_chat_model_usage(usage: Usage) -> ChatModelUsage:
         prompt_tokens=usage.prompt_tokens,
         completion_tokens=usage.completion_tokens,
         total_tokens=usage.total_tokens,
+        reasoning_tokens=getattr(usage.completion_tokens_details, "reasoning_tokens", None) or 0,
         cached_prompt_tokens=details.cached_tokens or 0,
         cached_creation_tokens=getattr(details, "cache_creation_tokens", 0),
     )
