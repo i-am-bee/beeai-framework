@@ -59,7 +59,9 @@ class ToolCallingAgentExecutor(BaseA2AAgentExecutor):
                             if isinstance(content, MessageTextContent)
                             else a2a_helpers.new_data_part(content.model_dump(mode="json"))
                             for content in message.content
-                        ]
+                        ],
+                        context_id=context.context_id,
+                        task_id=context.task_id,
                     ),
                 )
                 last_msg = message

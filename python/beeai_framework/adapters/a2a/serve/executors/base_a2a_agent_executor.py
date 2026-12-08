@@ -96,7 +96,9 @@ class BaseA2AAgentExecutor(BaseA2AExecutor[AnyAgentLike]):
                     return
                 logger.exception("Exception during execution")
                 await updater.failed(
-                    message=a2a_helpers.new_text_message(str(e)),
+                    message=a2a_helpers.new_text_message(
+                        str(e), context_id=context.context_id, task_id=context.task_id
+                    ),
                 )
 
 

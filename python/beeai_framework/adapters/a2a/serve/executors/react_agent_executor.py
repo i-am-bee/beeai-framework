@@ -54,7 +54,11 @@ class ReActAgentExecutor(BaseA2AAgentExecutor):
                     task_id=context.task_id,
                 )
                 if isinstance(data.data, ReActAgentIterationResult)
-                else a2a_helpers.new_message(parts=[a2a_helpers.new_data_part(to_jsonable_python(data.data))]),
+                else a2a_helpers.new_message(
+                    parts=[a2a_helpers.new_data_part(to_jsonable_python(data.data))],
+                    context_id=context.context_id,
+                    task_id=context.task_id,
+                ),
             )
 
         emitter.on("update", process_event)
