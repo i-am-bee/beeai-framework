@@ -14,6 +14,8 @@ from beeai_framework.backend.message import (
     AssistantMessage,
     CustomMessageContent,
     Message,
+    MessageFileContent,
+    MessageImageContent,
     MessageTextContent,
     Role,
     UserMessage,
@@ -118,6 +120,35 @@ def convert_a2a_to_framework_message(input: a2a_types.Message | a2a_types.Artifa
     return msg
 
 
+def _convert_to_a2a_parts(message: Message[Any]) -> list[a2a_types.Part]:
+    parts: list[a2a_types.Part] = []
+    for content in message.content:
+        if isinstance(content, MessageTextContent):
+            # adjacent texts are joined like Message.text, so text-only messages keep a single part
+            if parts and parts[-1].HasField("text"):
+                parts[-1].text += content.text
+            else:
+                parts.append(a2a_types.Part(text=content.text))
+        elif isinstance(content, MessageFileContent):
+            if content.file_data:
+                parts.append(_to_a2a_file_part(content.file_data, content.format, content.filename))
+            else:
+                logger.warning("A file referenced only by 'file_id' cannot be sent over A2A, it is skipped.")
+        elif isinstance(content, MessageImageContent):
+            parts.append(_to_a2a_file_part(content.image_url["url"], content.image_url.get("format")))
+    return parts or [a2a_types.Part(text=message.text)]
+
+
+def _to_a2a_file_part(data: str, media_type: str | None, filename: str | None = None) -> a2a_types.Part:
+    # URLs (data: URIs included) are sent as is, other file data in the framework is base64
+    if re.match(r"(https?|data):", data, re.IGNORECASE):
+        return a2a_types.Part(url=data, media_type=media_type, filename=filename)
+    try:
+        return a2a_types.Part(raw=base64.b64decode(data, validate=True), media_type=media_type, filename=filename)
+    except binascii.Error:
+        return a2a_types.Part(url=data, media_type=media_type, filename=filename)
+
+
 def convert_to_a2a_message(
     input: str | list[AnyMessage] | AnyMessage | a2a_types.Message,
     *,
@@ -147,7 +178,7 @@ def convert_to_a2a_message(
     elif isinstance(input, Message):
         return a2a_types.Message(
             role=a2a_types.Role.ROLE_AGENT if input.role == Role.ASSISTANT else a2a_types.Role.ROLE_USER,
-            parts=[a2a_types.Part(text=input.text)],
+            parts=_convert_to_a2a_parts(input),
             message_id=uuid4().hex,
             context_id=context_id,
             task_id=task_id,
