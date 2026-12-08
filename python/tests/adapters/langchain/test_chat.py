@@ -1,14 +1,18 @@
 # Copyright 2026 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages.ai import UsageMetadata
+from langchain_core.messages.tool import tool_call_chunk
+from langchain_core.outputs import ChatGenerationChunk
 
 from beeai_framework.adapters.langchain.backend.chat import LangChainChatModel
-from beeai_framework.backend.message import UserMessage
+from beeai_framework.backend.message import AnyMessage, UserMessage
 from beeai_framework.backend.types import ChatModelInput
 from beeai_framework.middleware.trajectory import GlobalTrajectoryMiddleware
 from beeai_framework.tools import tool
@@ -230,3 +234,159 @@ def test_prepared_model_carries_the_stop_sequences(call_stop: list[str] | None, 
     # The structured output path does not forward invoke kwargs, so the model itself must hold them.
     assert prepared.first.stop == expected  # type: ignore[attr-defined]
     assert fake.stop == ["END"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_emits_each_chunk() -> None:
+    model = LangChainChatModel(GenericFakeChatModel(messages=iter([AIMessage(content="one two three")])))
+    tokens: list[str] = []
+
+    output = await model.run([UserMessage("Count")], stream=True).on(
+        "new_token", lambda data, _: tokens.append(data.value.get_text_content())
+    )
+
+    assert [token for token in tokens if token] == ["one", " ", "two", " ", "three"]
+    assert output.get_text_content() == "one two three"
+
+
+class _UsageStreamingFakeChatModel(GenericFakeChatModel):
+    # LangChain reports usage as per-chunk deltas that add up to the total
+    async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        for text, input_tokens, output_tokens in (("Hello", 10, 1), (" world", 0, 2)):
+            usage = UsageMetadata(
+                input_tokens=input_tokens, output_tokens=output_tokens, total_tokens=input_tokens + output_tokens
+            )
+            yield ChatGenerationChunk(message=AIMessageChunk(content=text, usage_metadata=usage, id="msg_1"))
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_adds_up_usage_across_chunks() -> None:
+    model = LangChainChatModel(_UsageStreamingFakeChatModel(messages=iter([])))
+
+    output = await model.run([UserMessage("Hi")], stream=True)
+
+    assert output.get_text_content() == "Hello world"
+    assert output.usage.prompt_tokens == 10
+    assert output.usage.completion_tokens == 3
+    assert output.usage.total_tokens == 13
+
+
+class _ChunkStreamingFakeChatModel(_ToolCallingFakeChatModel):
+    chunks: list[AIMessageChunk]
+
+    async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        for chunk in self.chunks:
+            yield ChatGenerationChunk(message=chunk)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_does_not_mutate_langchain_response_metadata() -> None:
+    chunks = [
+        AIMessageChunk(content="Hello", id="msg_1", response_metadata={"model_name": "example"}),
+        AIMessageChunk(content=" world", id="msg_1", response_metadata={"finish_reason": "stop"}),
+    ]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("Hi")], stream=True)
+
+    assert output.get_text_content() == "Hello world"
+    assert output.finish_reason == "stop"
+    assert [chunk.response_metadata for chunk in chunks] == [{"model_name": "example"}, {"finish_reason": "stop"}]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_keeps_the_first_chunks_provider_id() -> None:
+    chunks = [AIMessageChunk(content="", id="msg_1"), AIMessageChunk(content="Hello")]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("Hi")], stream=True)
+
+    assert [(message.id, message.text) for message in output.output] == [("msg_1", "Hello")]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_prefers_the_first_provider_id_when_it_arrives_late() -> None:
+    chunks = [
+        AIMessageChunk(content="Hello"),
+        AIMessageChunk(content=" world", id="msg_1"),
+        AIMessageChunk(content="!", id="msg_2"),
+    ]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+    streamed_messages: list[AnyMessage] = []
+
+    output = await model.run([UserMessage("Hi")], stream=True).on(
+        "new_token", lambda data, _: streamed_messages.extend(data.value.output)
+    )
+
+    stream_id = streamed_messages[0].id
+    assert stream_id and stream_id.startswith("lc_run")
+    assert all(message.id == stream_id for message in streamed_messages)
+    assert [message.text for message in streamed_messages if message.text] == ["Hello", " world", "!"]
+    assert [(message.id, message.text) for message in output.output] == [("msg_1", "Hello world!")]
+    assert output.output[0].meta["langchain_stream_id"] == stream_id
+
+
+def _tool_call_chunk(args: str, index: int, id: str | None = None, name: str | None = None) -> AIMessageChunk:
+    return AIMessageChunk(
+        content="", id="msg_1", tool_call_chunks=[tool_call_chunk(id=id, name=name, args=args, index=index)]
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_merges_tool_call_argument_fragments() -> None:
+    chunks = [
+        _tool_call_chunk('{"ci', 0, id="call_1", name="weather"),
+        _tool_call_chunk('ty": "Pra', 0),
+        _tool_call_chunk('gue"}', 0),
+    ]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("Weather in Prague?")], stream=True)
+
+    assert [(call.id, call.tool_name, call.args) for call in output.get_tool_calls()] == [
+        ("call_1", "weather", '{"city": "Prague"}')
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_merges_several_tool_calls_split_across_chunks() -> None:
+    chunks = [
+        _tool_call_chunk('{"city": ', 0, id="call_1", name="weather"),
+        _tool_call_chunk('"Paris"}', 0),
+        _tool_call_chunk('{"ci', 1, id="call_2", name="weather"),
+        _tool_call_chunk('ty": "Rome"}', 1),
+    ]
+    model = LangChainChatModel(
+        _ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks), allow_parallel_tool_calls=True
+    )
+
+    output = await model.run([UserMessage("Weather in Paris and Rome?")], stream=True)
+
+    assert [(call.id, call.tool_name, call.args) for call in output.get_tool_calls()] == [
+        ("call_1", "weather", '{"city": "Paris"}'),
+        ("call_2", "weather", '{"city": "Rome"}'),
+    ]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_tools", [False, True])
+async def test_stream_completes_a_tool_call_without_arguments(with_tools: bool) -> None:
+    @tool
+    def now() -> str:
+        """Returns the current time."""
+        return "12:00"
+
+    chunks = [_tool_call_chunk("", 0, id="toolu_1", name="now"), _tool_call_chunk("", 0)]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+
+    output = await model.run([UserMessage("What time is it?")], stream=True, tools=[now] if with_tools else None)
+
+    assert [(call.id, call.tool_name, call.args) for call in output.get_tool_calls()] == [("toolu_1", "now", "{}")]
