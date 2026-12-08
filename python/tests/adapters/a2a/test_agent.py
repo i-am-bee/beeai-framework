@@ -14,6 +14,7 @@ from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_jsonrpc_routes
 from a2a.server.tasks import InMemoryTaskStore
+from google.protobuf.json_format import MessageToDict
 from starlette.applications import Starlette
 
 from beeai_framework.adapters.a2a.agents import A2AAgent, A2AAgentUpdateEvent
@@ -82,6 +83,29 @@ async def test_clone_preserves_parameters() -> None:
 
     assert cloned._parameters == parameters
     assert cloned._parameters is not parameters
+
+
+async def test_load_agent_card_uses_client_parameters() -> None:
+    card = make_card()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.headers.get("Authorization") != "Bearer token":
+            return httpx.Response(401)
+        return httpx.Response(200, json=MessageToDict(card))
+
+    agent = A2AAgent(
+        url="http://testserver",
+        memory=UnconstrainedMemory(),
+        parameters=A2AAgentParameters(
+            httpx_async_client=HttpxAsyncClientParameters(
+                headers={"Authorization": "Bearer token"}, transport=httpx.MockTransport(handler)
+            )
+        ),
+    )
+
+    await agent.check_agent_exists()
+
+    assert agent.agent_card == card
 
 
 async def test_clone_preserves_memory() -> None:
