@@ -328,6 +328,32 @@ async def test_trajectory_sends_text_as_text_parts(agent_type: type) -> None:
     assert parts[0].text == "Checking the weather"
 
 
+@pytest.mark.parametrize("agent_type", AGENTS)
+async def test_trajectory_messages_carry_the_task_and_context(agent_type: type) -> None:
+    queue = RecordingQueue()
+    await make_executor(make_agent(agent_type), {"send_trajectory": True}).execute(make_context(), queue)
+
+    messages = [
+        event.status.message
+        for event in queue.events
+        if isinstance(event, a2a_types.TaskStatusUpdateEvent) and event.status.message.parts
+    ]
+    assert len(messages) > 1
+    assert {(message.task_id, message.context_id) for message in messages} == {("task", "context-task")}
+
+
+@pytest.mark.parametrize("agent_type", AGENTS)
+async def test_failure_message_carries_the_task_and_context(agent_type: type, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def aborted_create(self: ScriptedChatModel, *args: Any) -> Any:
+        raise AbortError("model request timed out")
+
+    monkeypatch.setattr(ScriptedChatModel, "_create", aborted_create)
+    status = await invoke(make_agent(agent_type), {})
+
+    assert status.state == a2a_types.TaskState.TASK_STATE_FAILED
+    assert (status.message.task_id, status.message.context_id) == ("task", "context-task")
+
+
 class Echo(Runnable[RunnableOutput]):
     def __init__(self) -> None:
         super().__init__()
