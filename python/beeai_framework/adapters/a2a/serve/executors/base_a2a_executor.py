@@ -87,10 +87,9 @@ class BaseA2AExecutor(a2a_agent_execution.AgentExecutor, Generic[AnyRunnableType
                     if memory is not None:
                         await memory.add(data.last_message)
 
+                    # no task is stored for a plain reply, so it must not reference one
                     await event_queue.enqueue_event(
-                        a2a_helpers.new_text_message(
-                            data.last_message.text, context_id=context.context_id, task_id=context.task_id
-                        )
+                        a2a_helpers.new_text_message(data.last_message.text, context_id=context.context_id)
                     )
 
             except Exception as e:
@@ -99,7 +98,7 @@ class BaseA2AExecutor(a2a_agent_execution.AgentExecutor, Generic[AnyRunnableType
                 if signal.aborted:
                     return
                 logger.exception("Exception during execution")
-                await event_queue.enqueue_event(a2a_helpers.new_text_message(str(e)))
+                await event_queue.enqueue_event(a2a_helpers.new_text_message(str(e), context_id=context.context_id))
 
     @override
     async def cancel(

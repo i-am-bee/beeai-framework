@@ -388,6 +388,16 @@ async def test_runnable_abort_not_requested_by_cancel_is_reported() -> None:
     assert "request timed out" in event.parts[0].text
 
 
+@pytest.mark.parametrize("runnable_type", [Echo, TimedOut])
+async def test_runnable_reply_has_the_context_but_no_task(runnable_type: type) -> None:
+    queue = RecordingQueue()
+    await make_executor(runnable_type()).execute(make_context(), queue)
+
+    [event] = queue.events
+    assert isinstance(event, a2a_types.Message)
+    assert (event.context_id, event.task_id) == ("context-task", "")
+
+
 class WaitsForRelease(Runnable[RunnableOutput]):
     def __init__(self) -> None:
         super().__init__()
