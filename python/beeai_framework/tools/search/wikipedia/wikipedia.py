@@ -1,6 +1,7 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 from typing import Any, Self
 
 try:
@@ -67,6 +68,10 @@ class WikipediaTool(Tool[WikipediaToolInput, ToolRunOptions, WikipediaToolOutput
     async def _run(
         self, input: WikipediaToolInput, options: ToolRunOptions | None, context: RunContext
     ) -> WikipediaToolOutput:
+        # wikipediaapi makes blocking HTTP requests; run them in a thread so they don't stall the event loop.
+        return await asyncio.to_thread(self._search, input)
+
+    def _search(self, input: WikipediaToolInput) -> WikipediaToolOutput:
         page_py = self.client.page(input.query)
 
         if not page_py.exists():

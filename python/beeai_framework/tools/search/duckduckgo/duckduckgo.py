@@ -1,6 +1,7 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import os
 
 try:
@@ -70,10 +71,14 @@ class DuckDuckGoSearchTool(Tool[DuckDuckGoSearchToolInput, ToolRunOptions, DuckD
         self, input: DuckDuckGoSearchToolInput, options: ToolRunOptions | None, context: RunContext
     ) -> DuckDuckGoSearchToolOutput:
         try:
-            results = DDGS(
+            ddgs = DDGS(
                 proxy=os.environ.get("BEEAI_DDG_TOOL_PROXY"),
                 verify=os.environ.get("BEEAI_DDG_TOOL_PROXY_VERIFY", "").lower() != "false",
-            ).text(input.query, max_results=self.max_results, safesearch=self.safe_search, backend=self.backend)
+            )
+            # DDGS makes blocking HTTP requests; run them in a thread so they don't stall the event loop.
+            results = await asyncio.to_thread(
+                ddgs.text, input.query, max_results=self.max_results, safesearch=self.safe_search, backend=self.backend
+            )
             search_results: list[SearchToolResult] = [
                 DuckDuckGoSearchToolResult(
                     title=result.get("title") or "", description=result.get("body") or "", url=result.get("href") or ""
