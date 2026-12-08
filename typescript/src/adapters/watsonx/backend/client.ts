@@ -20,7 +20,10 @@ export class WatsonxClient extends BackendClient<WatsonxClientSettings, WatsonXA
   constructor(settings: WatsonxClientSettings) {
     const region = settings?.region || getEnv("WATSONX_REGION");
     const baseUrl =
-      settings?.baseUrl || getEnv("WATSONX_BASE_URL") || `https://${region}.ml.cloud.ibm.com`;
+      settings?.baseUrl ||
+      getEnv("WATSONX_BASE_URL") ||
+      getEnv("WATSONX_URL") ||
+      `https://${region}.ml.cloud.ibm.com`;
 
     const projectId = settings?.projectId || getEnv("WATSONX_PROJECT_ID");
     const spaceId = projectId ? undefined : settings?.spaceId || getEnv("WATSONX_SPACE_ID");
