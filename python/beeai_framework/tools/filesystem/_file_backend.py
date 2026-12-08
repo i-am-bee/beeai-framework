@@ -34,7 +34,24 @@ class LocalFileBackend(FileBackend):
         return "".join(lines[start:end])
 
     async def write_text(self, path: str, content: str) -> None:
-        Path(path).write_text(content, encoding="utf-8")
+        # `read_text` hands out "\n" line endings whatever the file uses, so write
+        # them back in the file's own style instead of rewriting every line.
+        newline = _detect_newline(Path(path))
+        if newline == "\r\n":
+            content = content.replace("\r\n", "\n")
+        Path(path).write_text(content, encoding="utf-8", newline=newline)
+
+
+def _detect_newline(path: Path) -> str | None:
+    """Return the first line ending of an existing file, or None (platform default)."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    index = data.find(b"\n")
+    if index == -1:
+        return None
+    return "\r\n" if data[index - 1 : index] == b"\r" else "\n"
 
 
 _storage: ContextVar[FileBackend] = ContextVar("file_backend")

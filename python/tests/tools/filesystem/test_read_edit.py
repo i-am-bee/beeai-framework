@@ -184,3 +184,28 @@ async def test_local_backend_reads_and_writes_utf8(tmp_path: Path) -> None:
     created = tmp_path / "new.md"
     await FileEditTool().run({"path": str(created), "mode": "overwrite", "content": "naïve ✓\n"})
     assert created.read_bytes().decode("utf-8").strip() == "naïve ✓"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+async def test_edit_replace_keeps_line_endings(tmp_path: Path, newline: str) -> None:
+    target = tmp_path / "a.txt"
+    target.write_bytes(newline.join(["one", "two", "three", ""]).encode())
+
+    result = await FileEditTool().run({"path": str(target), "mode": "replace", "old": "two", "new": "2"})
+
+    assert target.read_bytes() == newline.join(["one", "2", "three", ""]).encode()
+    assert result.to_json_safe()["diff"].count("\n-") == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+async def test_edit_overwrite_keeps_line_endings(tmp_path: Path, newline: str) -> None:
+    target = tmp_path / "a.txt"
+    target.write_bytes(newline.join(["one", "two", ""]).encode())
+
+    await FileEditTool().run({"path": str(target), "mode": "overwrite", "content": "uno\ndos\n"})
+
+    assert target.read_bytes() == newline.join(["uno", "dos", ""]).encode()
