@@ -124,6 +124,20 @@ Comprehensive LLM development platform by LangChain.
 **Documentation:** [LangSmith OpenTelemetry Guide](https://docs.smith.langchain.com/observability/how_to_guides/trace_with_opentelemetry)
 </Info>
 
+### cetra
+
+Open-source LLM observability and evaluation platform that runs as a single binary and ingests OpenTelemetry traces over OTLP. Use the setup above and point the exporter at cetra:
+
+```bash
+# cetra Cloud: https://eu1.cetra.sh. Self-hosted: http://localhost:8080
+export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="<CETRA_URL>/v1/traces"
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20<SK_CETRA_KEY>"
+```
+
+<Info>
+**Documentation:** [cetra BeeAI Framework integration](https://cetra.sh/docs/integrations/beeai/)
+</Info>
+
 ### Other Platforms
 
 Any backend supporting OpenTelemetry/OpenInference standards.
