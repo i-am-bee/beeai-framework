@@ -228,6 +228,32 @@ describe("A2AAgent", () => {
     }
   });
 
+  it("keeps the url and memory when cloned", async () => {
+    const server = await listen(async (url) => {
+      const a2aServer = new A2AServer();
+      a2aServer.register(
+        new ToolCallingAgent({
+          llm: new FinalAnswerModel(),
+          tools: [],
+          memory: new UnconstrainedMemory(),
+        }),
+        { url },
+      );
+      return (await a2aServer.createApp()).app;
+    });
+    try {
+      const agent = new A2AAgent({ url: server.url, memory: new UnconstrainedMemory() });
+      const cloned = await agent.clone();
+      expect(cloned.name).toBe(agent.name);
+
+      const { output } = await runCollecting(cloned, "hello");
+      expect(output.result.text).toBe("done");
+      expect(cloned.memory.messages.at(-1)?.text).toBe("done");
+    } finally {
+      await server.close();
+    }
+  });
+
   it("returns a message reply", async () => {
     const server = await serveExecutor(async (context, bus) => {
       bus.publish(
