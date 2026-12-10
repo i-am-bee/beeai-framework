@@ -120,6 +120,7 @@ export class ACPAgent extends BaseAgent<ACPAgentRunInput, ACPAgentRunOutput> {
       ...super.createSnapshot(),
       input: shallowCopy(this.input),
       emitter: this.emitter,
+      client: this.client,
     };
   }
 
