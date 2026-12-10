@@ -54,4 +54,13 @@ describe("Summarize Memory", () => {
 
     expect(prompts[0]).toContain("user: hello\n");
   });
+
+  it("Keeps the summary when cloned", async () => {
+    const { llm } = createSummarizer();
+    const memory = new SummarizeMemory({ llm });
+    await memory.add(new UserMessage("hello"));
+
+    const cloned = await memory.clone();
+    expect(cloned.messages[0].text).toBe("SUMMARY");
+  });
 });
