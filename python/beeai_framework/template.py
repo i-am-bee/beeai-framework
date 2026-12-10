@@ -82,6 +82,11 @@ class PromptTemplate(Generic[T]):
         ).model_copy(deep=True)
 
     def render(self, template_input: ModelLike[T] | None = None, /, **kwargs: Any) -> str:
+        if isinstance(template_input, dict):
+            # Apply the defaults before validation, so they can fill required fields too.
+            defaults = {k: v for k, v in self._config.defaults.items() if template_input.get(k) is None}
+            template_input = {**template_input, **defaults}
+
         input_model = to_model_optional(self._config.input_schema, template_input)
         data = input_model.model_dump() if input_model else kwargs
 
