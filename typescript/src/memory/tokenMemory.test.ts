@@ -299,4 +299,14 @@ describe("Token Memory", () => {
     });
     verifyDeserialization(instance, deserialized);
   });
+
+  it("Works after deserialization with the default handlers", async () => {
+    const instance = new TokenMemory();
+    await instance.add(new UserMessage("What is your name?"));
+
+    const deserialized = await TokenMemory.fromSerialized(await instance.serialize());
+    await deserialized.add(new AssistantMessage("Bee"));
+    await deserialized.sync();
+    expect(deserialized.messages.map((msg) => msg.text)).toEqual(["What is your name?", "Bee"]);
+  });
 });

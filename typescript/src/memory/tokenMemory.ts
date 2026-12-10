@@ -6,7 +6,7 @@
 import { BaseMemory, MemoryFatalError } from "@/memory/base.js";
 import { shallowCopy } from "@/serializer/utils.js";
 import { removeFromArray } from "@/internals/helpers/array.js";
-import { map, sum } from "remeda";
+import { map, omitBy, sum } from "remeda";
 import { ensureRange } from "@/internals/helpers/number.js";
 import { AssistantMessage, Message, ToolMessage } from "@/backend/message.js";
 
@@ -76,6 +76,14 @@ const simpleEstimate: Handlers["estimate"] = (msg: Message) =>
 const simpleTokenize: Handlers["tokenize"] = async (msgs: Message[]) =>
   sum(map(msgs, simpleEstimate)); // TODO
 
+// Left out of snapshots: a deserialized function is rebuilt from its source without this
+// module's scope, so it would fail with "promptText is not defined".
+const defaultHandlers: Handlers = {
+  estimate: (msg) => Math.ceil((msg.role.length + promptText(msg).length) / 4),
+  tokenize: simpleTokenize,
+  removalSelector: (messages) => messages[0],
+};
+
 export interface TokenMemoryInput {
   maxTokens?: number;
   syncThreshold?: number;
@@ -109,11 +117,9 @@ export class TokenMemory extends BaseMemory {
     this.syncThreshold = config.syncThreshold ?? 0.25;
     this.handlers = {
       ...config?.handlers,
-      estimate:
-        config?.handlers?.estimate ||
-        ((msg) => Math.ceil((msg.role.length + promptText(msg).length) / 4)),
-      tokenize: config?.handlers?.tokenize || simpleTokenize,
-      removalSelector: config.handlers?.removalSelector || ((messages) => messages[0]),
+      estimate: config?.handlers?.estimate || defaultHandlers.estimate,
+      tokenize: config?.handlers?.tokenize || defaultHandlers.tokenize,
+      removalSelector: config.handlers?.removalSelector || defaultHandlers.removalSelector,
     };
     if (!(this.threshold > 0 && this.threshold <= 1)) {
       throw new TypeError('"capacityThreshold" must be a number in range (0, 1>');
@@ -273,7 +279,7 @@ export class TokenMemory extends BaseMemory {
       threshold: this.threshold,
       syncThreshold: this.syncThreshold,
       messages: shallowCopy(this.messages),
-      handlers: shallowCopy(this.handlers),
+      handlers: omitBy(this.handlers, (handler, key) => handler === defaultHandlers[key]),
       maxTokens: this.maxTokens,
       tokensByMessage: this.messages
         .map((message) => [message, this.tokensByMessage.get(message)])
@@ -281,8 +287,9 @@ export class TokenMemory extends BaseMemory {
     };
   }
 
-  loadSnapshot({ tokensByMessage, ...state }: ReturnType<typeof this.createSnapshot>) {
+  loadSnapshot({ tokensByMessage, handlers, ...state }: ReturnType<typeof this.createSnapshot>) {
     Object.assign(this, state, {
+      handlers: { ...defaultHandlers, ...handlers },
       tokensByMessage: new WeakMap(tokensByMessage),
     });
   }
