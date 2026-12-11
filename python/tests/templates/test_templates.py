@@ -56,6 +56,13 @@ def test_render_invalid_type(template: PromptTemplate[Any]) -> None:
 
 
 @pytest.mark.unit
+def test_render_dict_input_uses_defaults_for_missing_fields(template: PromptTemplate[Any]) -> None:
+    template.update(defaults={"count": 2})
+    assert template.render({"task": "Test"}) == "This is the task: Test2"
+    assert template.render({"task": "Test", "count": 1}) == "This is the task: Test1"
+
+
+@pytest.mark.unit
 def test_render_function(template: PromptTemplate[Any]) -> None:
     class TestPromptInputSchema(BaseModel):
         task: str
