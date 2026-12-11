@@ -75,6 +75,17 @@ export function parseBrokenJson(input: string | undefined, options?: ParseBroken
     } catch {
       const pair = options?.pair;
       if (pair) {
+        // findFirstPair does not skip JSON strings, so first look for valid JSON from the opening character.
+        const [opening, closing] = pair;
+        const start = input.indexOf(opening);
+        let end = start === -1 ? -1 : input.indexOf(closing, start);
+        while (end !== -1) {
+          try {
+            return JSON.parse(input.slice(start, end + closing.length));
+          } catch {
+            end = input.indexOf(closing, end + 1);
+          }
+        }
         const { outer } = findFirstPair(input, pair) ?? { outer: input };
         return JSON.parse(jsonrepair(outer));
       } else {
