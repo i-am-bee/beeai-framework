@@ -12,7 +12,7 @@ from beeai_framework.utils import AbortSignal
 
 
 async def gemini_from_name() -> None:
-    llm = ChatModel.from_name("gemini:gemini-2.5-flash")
+    llm = ChatModel.from_name("gemini:gemini-3.8-flash")
     user_message = UserMessage("what states are part of New England?")
     response = await llm.run([user_message])
     print(response.get_text_content())

@@ -44,7 +44,7 @@ def create_agent(model_name: str | None = None) -> RequirementAgent:
 
     Args:
         model_name: ChatModel identifier (e.g. 'ollama:llama3.1:8b' or
-                    'vertexai:gemini-2.5-flash'). Defaults to the AGENT_CHAT_MODEL_NAME
+                    'vertexai:gemini-3.8-flash'). Defaults to the AGENT_CHAT_MODEL_NAME
                     env var, falling back to EVAL_CHAT_MODEL_NAME, then
                     'ollama:llama3.1:8b'.
     """
