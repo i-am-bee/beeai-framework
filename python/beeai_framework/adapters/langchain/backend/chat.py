@@ -1,6 +1,7 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import inspect
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any, NotRequired
 
@@ -102,9 +103,20 @@ class LangChainChatModel(ChatModel):
         if input.tools:
             tools = [beeai_tool_to_lc_tool(tool) for tool in (input.tools or [])]
             tool_choice = str(input.tool_choice) if input.tool_choice else None
-            return llm.bind_tools(tools, tool_choice=tool_choice, strict=self.use_strict_tool_schema) | RunnableLambda(
-                lambda data: LCModelResponse(output=data, output_structured=None)
+            bind_kwargs: dict[str, Any] = {}
+            # Only some models (e.g. ChatOpenAI) take this; others would pass it on to the provider as is.
+            if "parallel_tool_calls" in inspect.signature(llm.bind_tools).parameters:
+                bind_kwargs["parallel_tool_calls"] = (
+                    input.parallel_tool_calls
+                    if input.parallel_tool_calls is not None
+                    else self.allow_parallel_tool_calls
+                )
+            llm_with_tools = llm.bind_tools(
+                tools, tool_choice=tool_choice, strict=self.use_strict_tool_schema, **bind_kwargs
             )
+            if stream:
+                return llm_with_tools | RunnableGenerator(_to_stream_responses)
+            return llm_with_tools | RunnableLambda(lambda data: LCModelResponse(output=data, output_structured=None))
         elif input.response_format:
             return llm.with_structured_output(schema=input.response_format, include_raw=True) | RunnableLambda(
                 lambda data: LCModelResponse(output=data["raw"], output_structured=data["parsed"])

@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGenerationChunk
+from pydantic import Field
 
 from beeai_framework.adapters.langchain.backend.chat import LangChainChatModel
 from beeai_framework.backend.message import AnyMessage, UserMessage
@@ -432,3 +433,64 @@ async def test_per_call_parameters_reach_the_wrapped_model() -> None:
 
     assert seen == [(0.9, 7), (0.2, 50)]
     assert lc_model.temperature == 0.2
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_stream_with_tools_emits_each_chunk() -> None:
+    chunks = [AIMessageChunk(content="Hello", id="msg_1"), AIMessageChunk(content=" world", id="msg_1")]
+    model = LangChainChatModel(_ChunkStreamingFakeChatModel(messages=iter([]), chunks=chunks))
+    tokens: list[str] = []
+
+    output = await model.run([UserMessage("Hi")], stream=True, tools=[weather]).on(
+        "new_token", lambda data, _: tokens.append(data.value.get_text_content())
+    )
+
+    assert [token for token in tokens if token] == ["Hello", " world"]
+    assert output.get_text_content() == "Hello world"
+
+
+class _ParallelToolCallsFakeChatModel(GenericFakeChatModel):
+    bind_kwargs: list[dict[str, Any]] = Field(default_factory=list)
+
+    def bind_tools(
+        self, tools: Any, *, tool_choice: Any = None, parallel_tool_calls: bool | None = None, **kwargs: Any
+    ) -> Any:
+        self.bind_kwargs.append({"parallel_tool_calls": parallel_tool_calls, **kwargs})
+        return self
+
+
+class _KwargsToolCallingFakeChatModel(GenericFakeChatModel):
+    bind_kwargs: list[dict[str, Any]] = Field(default_factory=list)
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        self.bind_kwargs.append(kwargs)
+        return self
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("allow_parallel_tool_calls", "call_value", "expected"),
+    [(False, None, False), (True, None, True), (False, True, True), (True, False, False)],
+)
+async def test_parallel_tool_calls_reach_bind_tools(
+    allow_parallel_tool_calls: bool, call_value: bool | None, expected: bool
+) -> None:
+    lc_model = _ParallelToolCallsFakeChatModel(messages=iter([AIMessage(content="sunny")]))
+    model = LangChainChatModel(lc_model, allow_parallel_tool_calls=allow_parallel_tool_calls)
+
+    await model.run([UserMessage("Weather in Prague?")], tools=[weather], parallel_tool_calls=call_value)
+
+    assert lc_model.bind_kwargs[-1]["parallel_tool_calls"] is expected
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_parallel_tool_calls_are_not_passed_to_models_without_the_option() -> None:
+    lc_model = _KwargsToolCallingFakeChatModel(messages=iter([AIMessage(content="sunny")]))
+    model = LangChainChatModel(lc_model)
+
+    await model.run([UserMessage("Weather in Prague?")], tools=[weather])
+
+    assert "parallel_tool_calls" not in lc_model.bind_kwargs[-1]
