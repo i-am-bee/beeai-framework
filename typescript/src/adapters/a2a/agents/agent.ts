@@ -265,6 +265,13 @@ export class A2AAgent extends BaseAgent<A2AAgentRunInput, A2AAgentRunOutput, A2A
       ...super.createSnapshot(),
       input: shallowCopy(this.input),
       emitter: this.emitter,
+      _memory: this._memory,
+      url: this.url,
+      agentCard: this.agentCard,
+      agentCardPath: this.agentCardPath,
+      contextId: this.contextId,
+      taskId: this.taskId,
+      referenceTaskIds: this.referenceTaskIds.slice(),
     };
   }
 
