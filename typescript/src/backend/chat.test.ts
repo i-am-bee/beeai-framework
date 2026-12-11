@@ -92,6 +92,36 @@ describe("ChatModel caching", () => {
   });
 });
 
+class StreamingChatModel extends TestChatModel {
+  async *_createStream(_input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+    yield new ChatModelOutput([new AssistantMessage("one")]);
+    yield new ChatModelOutput([new AssistantMessage(" two")]);
+  }
+}
+
+describe("ChatModel stream caching", () => {
+  it("does not cache a stream stopped by a newToken listener", async () => {
+    const model = new StreamingChatModel();
+    model.cache = new UnconstrainedCache();
+    const streamSpy = vi.spyOn(model, "_createStream");
+    const messages = [new UserMessage("Count")];
+
+    const aborted = await model
+      .create({ messages, stream: true })
+      .observe((emitter) => emitter.on("newToken", ({ callbacks }) => callbacks.abort()));
+    expect(aborted.getTextContent()).toBe("one");
+    expect(await model.cache.size()).toBe(0);
+
+    const full = await model.create({ messages, stream: true });
+    expect(full.getTextContent()).toBe("one two");
+    expect(streamSpy).toHaveBeenCalledTimes(2);
+
+    const cached = await model.create({ messages, stream: true });
+    expect(cached.getTextContent()).toBe("one two");
+    expect(streamSpy).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("ChatModelOutput usage merging", () => {
   const chunk = (usage?: ChatModelUsage) =>
     new ChatModelOutput([new AssistantMessage("chunk")], usage, "stop");
