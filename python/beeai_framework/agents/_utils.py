@@ -27,7 +27,13 @@ def text_to_final_answer_input(text: str, schema: type[BaseModel], *, wrap_text:
     Returns ``None`` when no usable input is found and ``wrap_text`` is not set.
     """
     candidate: Any = None
-    json_object_pair = find_first_pair(text, ("{", "}"))
+    start = text.find("{")
+    if start != -1:
+        # A valid JSON object is decoded as a whole, so braces inside its strings do not end it early.
+        with contextlib.suppress(ValueError):
+            candidate, _ = json.JSONDecoder().raw_decode(text, start)
+
+    json_object_pair = find_first_pair(text, ("{", "}")) if candidate is None else None
     if json_object_pair:
         with contextlib.suppress(Exception):
             candidate = parse_broken_json(json_object_pair.outer)

@@ -43,6 +43,16 @@ def test_json_final_answer_in_text_is_still_used() -> None:
 
 
 @pytest.mark.unit
+def test_json_final_answer_keeps_braces_inside_strings() -> None:
+    text = '{"response": "Close the block with }."}'
+    assert text_to_final_answer_input(text, FinalAnswerToolSchema, wrap_text=True) == {
+        "response": "Close the block with }."
+    }
+    text = 'Final answer: {"name": "Ada {", "age": 36}'
+    assert text_to_final_answer_input(text, Person, wrap_text=False) == {"name": "Ada {", "age": 36}
+
+
+@pytest.mark.unit
 def test_custom_schema_keeps_json_objects_and_rejects_other_values() -> None:
     assert text_to_final_answer_input('{"name": "Ada", "age": 36}', Person, wrap_text=False) == {
         "name": "Ada",
