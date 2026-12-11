@@ -30,6 +30,7 @@ from beeai_framework.backend import (
     ChatModelNewTokenEvent,
     ChatModelOutput,
     CustomMessage,
+    MessageToolCallContent,
     UserMessage,
 )
 from beeai_framework.backend.errors import ChatModelError
@@ -464,3 +465,85 @@ async def test_cache_skips_a_stream_aborted_by_a_listener() -> None:
     replayed = await model.run(messages, stream=True)
     assert replayed.get_text_content() == "Hello world, how are you?"
     assert model.calls == 2
+
+
+class CutOffModel(ChatModel):
+    """Returns a fixed reply that the provider stopped at the output token limit."""
+
+    model_id = "cut_off_model"
+    # pyrefly: ignore [bad-override]
+    provider_id = "ollama"
+
+    def __init__(self, output: AssistantMessage, finish_reason: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._output = output
+        self._finish_reason = finish_reason
+        self.calls = 0
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create(self, input: ChatModelInput, _: RunContext) -> ChatModelOutput:
+        self.calls += 1
+        return ChatModelOutput(output=[self._output.clone()], finish_reason=self._finish_reason)
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create_stream(self, input: ChatModelInput, _: RunContext) -> AsyncGenerator[ChatModelOutput]:
+        yield await self._create(input, _)
+
+
+@tool()
+def write_file(path: str, content: str) -> str:
+    """Write content to a file."""
+    return content
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("finish_reason", ["length", "max_tokens"])
+async def test_tool_call_via_response_format_cut_off_by_token_limit_is_rejected(finish_reason: str) -> None:
+    # The model ran out of output tokens inside the JSON it was asked to produce instead of a native tool call.
+    cut_off = AssistantMessage('{"name": "write_file", "parameters": {"path": "report.md", "content": "Revenue grew by')
+    model = CutOffModel(cut_off, finish_reason, model_supports_tool_calling=False)
+
+    with pytest.raises(ChatModelError, match="output token limit"):
+        await model.run([UserMessage("Save the report")], tools=[write_file], tool_choice="required", max_retries=3)
+    assert model.calls == 1  # the same request would be cut off again
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("stream", [False, True])
+async def test_native_tool_call_cut_off_by_token_limit_is_rejected(stream: bool) -> None:
+    cut_off = AssistantMessage(
+        MessageToolCallContent(id="call_1", tool_name="write_file", args='{"path": "report.md", "content": "Revenue')
+    )
+    model = CutOffModel(cut_off, "length")
+
+    with pytest.raises(ChatModelError, match="output token limit"):
+        await model.run([UserMessage("Save the report")], tools=[write_file], tool_choice="required", stream=stream)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_complete_tool_call_is_kept_when_the_reply_hits_the_token_limit() -> None:
+    complete = AssistantMessage(
+        MessageToolCallContent(id="call_1", tool_name="write_file", args='{"path": "a.md", "content": "done"}')
+    )
+    model = CutOffModel(complete, "length")
+
+    result = await model.run([UserMessage("Save the report")], tools=[write_file], tool_choice="required")
+    assert [call.args for call in result.get_tool_calls()] == ['{"path": "a.md", "content": "done"}']
+
+
+class ReportSchema(BaseModel):
+    title: str
+    summary: str
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("stream", [False, True])
+async def test_structured_output_cut_off_by_token_limit_is_rejected(stream: bool) -> None:
+    model = CutOffModel(AssistantMessage('{"title": "Q3", "summary": "Revenue grew by'), "length")
+
+    with pytest.raises(ChatModelError, match="output token limit"):
+        await model.run([UserMessage("Summarize")], response_format=ReportSchema, stream=stream)
