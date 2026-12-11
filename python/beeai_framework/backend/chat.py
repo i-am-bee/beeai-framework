@@ -619,14 +619,22 @@ class ChatModel(Runnable[ChatModelOutput]):
             abort_controller = AbortController()
             generator = to_async_generator(cache_hit) if cache_hit else self._create_stream(input, context)
 
-            async for value in generator:
-                chunks.append(value)
-                event_data = ChatModelNewTokenEvent(value=value, abort=lambda: abort_controller.abort())
-                await context.emitter.emit("new_token", event_data)
-                if abort_controller.signal.aborted:
-                    break
+            try:
+                async for value in generator:
+                    chunks.append(value)
+                    event_data = ChatModelNewTokenEvent(value=value, abort=lambda: abort_controller.abort())
+                    await context.emitter.emit("new_token", event_data)
+                    if abort_controller.signal.aborted:
+                        break
+            finally:
+                # Leaving the loop early does not close the generator, so the provider's stream would stay open.
+                if (aclose := getattr(generator, "aclose", None)) is not None:
+                    await aclose()
 
-            await cache.set(chunks)
+            # A stream stopped by a `new_token` listener is incomplete. Storing it would serve the truncated output
+            # to later calls with the same input, and on a cache hit it would replace the complete entry.
+            if not cache_hit and not abort_controller.signal.aborted:
+                await cache.set(chunks)
             result = self._merge_stream_chunks(chunks)
         else:
             if cache_hit:
