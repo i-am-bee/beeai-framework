@@ -6,7 +6,6 @@
 import { AssistantMessage, Message, SystemMessage, ToolMessage } from "@/backend/message.js";
 import { BaseMemory } from "@/memory/base.js";
 import { PromptTemplate } from "@/template.js";
-import { shallowCopy } from "@/serializer/utils.js";
 import { z } from "zod";
 import { ChatModel } from "@/backend/chat.js";
 
@@ -101,7 +100,6 @@ New summary:
       summary: this.summary,
       template: this.template,
       llm: this.llm,
-      messages: shallowCopy(this.messages),
     };
   }
 
