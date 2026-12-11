@@ -126,6 +126,7 @@ export class ConditionalRequirement extends Requirement {
     const allTargets = new Set([...this.before, ...this.after, ...this.forceAfterSet, this.source]);
     assertAllRulesFound(allTargets, tools);
 
+    this.sourceTool = undefined;
     for (const tool of tools) {
       if (targetSeenIn(tool, this.source)) {
         if (this.sourceTool && this.sourceTool !== tool) {
@@ -173,7 +174,7 @@ export class ConditionalRequirement extends Requirement {
 
     const lastStepTool = steps.at(-1)?.tool;
 
-    const invocations = steps.filter((step) => step.tool === sourceTool).length;
+    const invocations = steps.filter((step) => targetSeenIn(step.tool, this.source)).length;
 
     const resolve = (allowed: boolean): Rule[] => {
       const currentStep = steps.length + 1;
@@ -204,7 +205,7 @@ export class ConditionalRequirement extends Requirement {
     };
 
     // Check consecutive constraint
-    if (!this.consecutiveAllowedValue && sourceTool === lastStepTool) {
+    if (!this.consecutiveAllowedValue && targetSeenIn(lastStepTool, this.source)) {
       return resolve(false);
     }
 
