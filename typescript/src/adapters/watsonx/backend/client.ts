@@ -18,7 +18,8 @@ export interface WatsonxClientSettings extends Pick<UserOptions, "authenticator"
 
 export class WatsonxClient extends BackendClient<WatsonxClientSettings, WatsonXAI> {
   constructor(settings: WatsonxClientSettings) {
-    const region = settings?.region || getEnv("WATSONX_REGION");
+    // Same default region as the Python adapter.
+    const region = settings?.region || getEnv("WATSONX_REGION") || "us-south";
     const baseUrl =
       settings?.baseUrl ||
       getEnv("WATSONX_BASE_URL") ||
