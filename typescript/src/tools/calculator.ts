@@ -50,6 +50,9 @@ Only use the calculator tool if you need to perform a calculation.`;
     super(options);
     const math = create(all, config);
     this.limitedEvaluate = math.evaluate;
+    if (imports) {
+      math.import(imports.entries, imports.options);
+    }
     // Disable use of potentially vulnerable functions
     math.import(
       {
