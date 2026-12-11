@@ -454,6 +454,19 @@ describe("RequirementAgent plain-text final answers", () => {
     });
     expect(output.state.result).toEqual({ city: "Prague", temperature: 21 });
   });
+
+  it("keeps braces inside the strings of a final answer object", async () => {
+    const output = await runWithReply('```json\n{"response": "Close the block with }."}\n```', {
+      finalAnswerAsTool: false,
+    });
+    expect(output.result.text).toBe("Close the block with }.");
+
+    const custom = await runWithReply('Result: {"name": "Ada {", "age": 36}', {
+      finalAnswerAsTool: false,
+      expectedOutput: z.object({ name: z.string(), age: z.number() }),
+    });
+    expect(custom.state.result).toEqual({ name: "Ada {", age: 36 });
+  });
 });
 
 describe("RequirementAgent requirements after a text reply that is not a final answer", () => {
