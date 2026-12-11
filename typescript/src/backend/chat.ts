@@ -284,7 +284,12 @@ export abstract class ChatModel extends Serializable {
                 }
               }
 
-              cacheEntry.resolve(chunks);
+              if (controller.signal.aborted) {
+                // A stream stopped by a `newToken` listener is incomplete, so don't serve it to later calls.
+                await cacheEntry.discard(chunks);
+              } else {
+                cacheEntry.resolve(chunks);
+              }
 
               if (!result.finishReason) {
                 if (result.getToolCalls().length > 0) {
@@ -506,6 +511,7 @@ Validation Errors: {{errors}}`,
         key: "",
         value: undefined,
         resolve: <T2 extends ChatModelOutput>(_value: T2[]) => {},
+        discard: async <T2 extends ChatModelOutput>(_value: T2[]) => {},
         reject: async (_error: Error) => {},
       };
     }
@@ -534,6 +540,13 @@ Validation Errors: {{errors}}`,
       value,
       resolve: <T2 extends ChatModelOutput>(value: T2[]) => {
         task?.resolve?.(value);
+      },
+      // Settles callers already waiting on this entry, but keeps the value out of the cache.
+      discard: async <T2 extends ChatModelOutput>(value: T2[]) => {
+        task?.resolve?.(value);
+        if (isNew) {
+          await this.cache.delete(key);
+        }
       },
       reject: async (error: Error) => {
         task?.reject?.(error);
