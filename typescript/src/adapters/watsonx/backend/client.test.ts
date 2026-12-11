@@ -23,4 +23,20 @@ describe("WatsonxClient", () => {
     const client = new WatsonxClient({ apiKey: "key" });
     expect(client.instance.serviceUrl).toBe("https://base.example.com");
   });
+
+  it("falls back to the us-south region", () => {
+    vi.stubEnv("WATSONX_BASE_URL", "");
+    vi.stubEnv("WATSONX_URL", "");
+    vi.stubEnv("WATSONX_REGION", "");
+    const client = new WatsonxClient({ apiKey: "key" });
+    expect(client["settings"].baseUrl).toBe("https://us-south.ml.cloud.ibm.com");
+  });
+
+  it("builds the URL from WATSONX_REGION", () => {
+    vi.stubEnv("WATSONX_BASE_URL", "");
+    vi.stubEnv("WATSONX_URL", "");
+    vi.stubEnv("WATSONX_REGION", "eu-de");
+    const client = new WatsonxClient({ apiKey: "key" });
+    expect(client["settings"].baseUrl).toBe("https://eu-de.ml.cloud.ibm.com");
+  });
 });
