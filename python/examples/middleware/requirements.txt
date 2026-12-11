@@ -1,3 +1,4 @@
 llm-guard==0.3.16
 acgs-lite>=3.0.1,<4
 llm-agent-budget==0.2.0
+llm-prices==1.8.0
