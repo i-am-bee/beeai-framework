@@ -28,6 +28,8 @@ def _block_text(block: Any) -> str:
     if isinstance(block, dict):
         if block.get("type") == "text":
             return str(block.get("text", ""))
+        if block.get("type") == "resource_link":
+            return f"[{block.get('name')}]({block.get('uri')})"
         resource = block.get("resource") if block.get("type") == "resource" else None
         if isinstance(resource, dict):
             return str(resource.get("text") or "")
@@ -35,6 +37,8 @@ def _block_text(block: Any) -> str:
     text = getattr(block, "text", None)
     if isinstance(text, str):
         return text
+    if isinstance(block, ResourceContentBlock):
+        return f"[{block.name}]({block.uri})"
     inner = getattr(getattr(block, "resource", None), "text", None)
     return inner if isinstance(inner, str) else ""
 
@@ -42,7 +46,7 @@ def _block_text(block: Any) -> str:
 def acp_zed_prompt_to_framework_msgs(prompt: list[PromptBlock]) -> list[AnyMessage]:
     """Collapse ACP prompt content blocks into a single framework `UserMessage`.
 
-    Text and embedded-resource text blocks are joined. Image/audio blocks are dropped —
+    Text, embedded-resource text and resource link blocks are joined. Image/audio blocks are dropped —
     pass-through will land when BeeAI's `UserMessage` multi-part support stabilizes
     across backends.
     """
