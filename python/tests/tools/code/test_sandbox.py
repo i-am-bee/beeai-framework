@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from beeai_framework.tools.code.sandbox import SandboxTool, SandboxToolCreateError
+from beeai_framework.tools import AnyTool, ToolRunOptions
+from beeai_framework.tools.code.sandbox import SandboxTool, SandboxToolCreateError, SandboxToolOptions
 
 
 @pytest.mark.asyncio
@@ -51,3 +52,26 @@ async def test_sandbox_urls_ignore_trailing_slash(url: str) -> None:
     ) as call_code_interpreter:
         await tool.run({})
     assert call_code_interpreter.call_args.args[0] == "http://fake-url/v1/execute-custom-tool"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_sandbox_accepts_plain_run_options() -> None:
+    tool: AnyTool = SandboxTool(
+        SandboxToolOptions(
+            code_interpreter_url="http://fake-url",
+            source_code="def test() -> None: ...",
+            name="test",
+            description="A test tool",
+            input_schema={"type": "object", "properties": {}},
+            env={"MY_ENV": "MY_VALUE"},
+        )
+    )
+
+    with patch(
+        "beeai_framework.tools.code.sandbox.PythonTool.call_code_interpreter",
+        new_callable=AsyncMock,
+        return_value={"tool_output_json": "null"},
+    ) as call_code_interpreter:
+        await tool.run({}, ToolRunOptions(timeout=30))
+    assert call_code_interpreter.call_args.args[1]["env"] == {"MY_ENV": "MY_VALUE"}
