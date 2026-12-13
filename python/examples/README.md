@@ -63,6 +63,7 @@ This repository contains examples demonstrating the usage of the BeeAI Framework
 - [`openmeteo.py`](/python/examples/tools/openmeteo.py): Open-Meteo Tool for retrieving weather data
 - [`skill_loader.py`](/python/examples/tools/skill_loader.py): Load long skill instructions on demand instead of keeping them in the prompt
 - [`custom/xquik.py`](/python/examples/tools/custom/xquik.py): Xquik API tool for searching X posts
+- [`mcp/mcp_battle_training.py`](/python/examples/tools/mcp/mcp_battle_training.py): Streamable HTTP MCP client, least-privilege tool filtering, and RequirementAgent controller validation for battle.training
 
 ## Observability
 
