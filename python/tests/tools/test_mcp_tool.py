@@ -602,6 +602,48 @@ async def test_owned_transport_reopens_after_server_stream_closes() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.unit
+async def test_context_manager_transport_reopens_after_server_stream_closes() -> None:
+    server_tasks: list[asyncio.Task[None]] = []
+    run_number = 0
+
+    @asynccontextmanager
+    async def transport() -> AsyncIterator[MessageStream]:
+        nonlocal run_number
+        run_number += 1
+        current_run = run_number
+        server = list_tools_server(
+            f"reconnect-cm-{current_run}",
+            lambda _: _list_echo_tool(),
+            lambda _name, _arguments: _echo_result("first" if current_run == 1 else "reconnected"),
+        )
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            task = asyncio.create_task(server.run(*server_streams, server.create_initialization_options()))
+            server_tasks.append(task)
+            try:
+                yield client_streams
+            finally:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    # Pass the context manager itself, as the MCP examples do (stdio_client(...), streamable_http_client(...)).
+    [tool] = await MCPTool.from_client(transport())
+    try:
+        assert _text(await tool._call_tool({})) == "first"
+
+        server_tasks[0].cancel()
+        await asyncio.gather(server_tasks[0], return_exceptions=True)
+
+        assert _text(await tool._call_tool({})) == "reconnected"
+        assert run_number == 2
+    finally:
+        del tool
+        gc.collect()
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
 async def test_streamable_http_recovers_after_server_restart() -> None:
     socket = pytest.importorskip("socket")
     uvicorn = pytest.importorskip("uvicorn")

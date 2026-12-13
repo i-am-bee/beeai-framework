@@ -111,8 +111,11 @@ class MCPSessionProvider:
         else:
             self._client = client  # type: ignore[assignment]
             self._client_factory = None
+            # contextlib drops func/args/kwds when a context manager is entered, so its
+            # _recreate_cm() only works before then. Keep an unentered copy to recreate from.
             recreate_cm = getattr(client, "_recreate_cm", None)
-            self._recreate_cm = cast(Callable[[], MCPClient], recreate_cm) if callable(recreate_cm) else None
+            template = recreate_cm() if callable(recreate_cm) else None
+            self._recreate_cm = cast(Callable[[], MCPClient], template._recreate_cm) if template is not None else None
 
         self._client_used = False
         self._session: ClientSession | None = None
