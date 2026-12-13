@@ -13,7 +13,7 @@ from beeai_framework.context import RunContext
 from beeai_framework.emitter.emitter import Emitter
 from beeai_framework.tools import JSONToolOutput
 from beeai_framework.tools.errors import ToolError, ToolInputValidationError
-from beeai_framework.tools.filesystem._file_backend import get_file_backend
+from beeai_framework.tools.filesystem._file_backend import get_file_backend, split_lines
 from beeai_framework.tools.tool import Tool
 from beeai_framework.tools.types import ToolRunOptions
 
@@ -101,8 +101,8 @@ class FileEditTool(Tool[FileEditToolInput, ToolRunOptions, JSONToolOutput[dict[s
 
         diff = "".join(
             difflib.unified_diff(
-                original.splitlines(keepends=True),
-                updated.splitlines(keepends=True),
+                split_lines(original),
+                split_lines(updated),
                 fromfile=input.path,
                 tofile=input.path,
             )

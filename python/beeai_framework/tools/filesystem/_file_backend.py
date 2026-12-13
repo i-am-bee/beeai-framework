@@ -10,6 +10,7 @@ their own backend with `setup_file_backend(...)` for the duration of a turn.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from contextvars import ContextVar
 from pathlib import Path
@@ -28,7 +29,7 @@ class LocalFileBackend(FileBackend):
         content = Path(path).read_text(encoding="utf-8")
         if line is None and limit is None:
             return content
-        lines = content.splitlines(keepends=True)
+        lines = split_lines(content)
         start = max(0, (line or 1) - 1)
         end = start + limit if limit is not None else len(lines)
         return "".join(lines[start:end])
@@ -40,6 +41,15 @@ class LocalFileBackend(FileBackend):
         if newline == "\r\n":
             content = content.replace("\r\n", "\n")
         Path(path).write_text(content, encoding="utf-8", newline=newline)
+
+
+def split_lines(text: str) -> list[str]:
+    """Split `text` into lines that keep their newline, breaking only at the newline character.
+
+    `str.splitlines` also breaks at form feed, NEL, U+2028 and a few other
+    characters, so its line numbers drift from the ones `GrepTool` and editors report.
+    """
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
 
 
 def _detect_newline(path: Path) -> str | None:
