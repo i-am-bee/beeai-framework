@@ -31,6 +31,7 @@ from beeai_framework.adapters.litellm.chat import (
     LiteLLMChatModel,
     _parse_timeout_env,
 )
+from beeai_framework.adapters.openai.backend.chat import OpenAIChatModel
 from beeai_framework.adapters.vertexai.backend.chat import VertexAIChatModel
 from beeai_framework.backend.constants import ProviderName
 from beeai_framework.backend.message import (
@@ -777,6 +778,47 @@ class TestClonePromptCaching:
 
         assert cloned.allow_prompt_caching is allow_prompt_caching
         assert ("cache_control_injection_points" in captured) is allow_prompt_caching
+
+
+class TestCloneToolChoiceSupport:
+    """The clone must keep the tool choices the instance supports, not reset them to the class default."""
+
+    @staticmethod
+    def _tool() -> Any:
+        @tool
+        def get_weather(city: str) -> str:
+            """Get the weather of a city."""
+            return "sunny"
+
+        return get_weather
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "make_model",
+        [
+            # narrowed by the adapter: forced tool use is rejected with HTTP 400
+            lambda: AnthropicChatModel("claude-opus-5-5", api_key="test"),
+            lambda: TestClaudeOnCloudProvidersImplicitTemperature._bedrock("us.anthropic.claude-opus-5-5-v1:0"),
+            # narrowed by the adapter: OpenAI-compatible servers often lack `required`
+            lambda: OpenAIChatModel("my-model", api_key="test", base_url="http://localhost:8000/v1"),
+            # narrowed by the caller
+            lambda: OpenAIChatModel("gpt-4o", api_key="test", tool_choice_support={"auto", "none"}),
+        ],
+    )
+    async def test_clone_keeps_tool_choice_support(self, make_model: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        model = make_model()
+        cloned = await model.clone()
+        assert cloned._tool_choice_support == model._tool_choice_support
+
+        captured: dict[str, Any] = {}
+        monkeypatch.setattr(
+            "beeai_framework.adapters.litellm.chat.acompletion", TestStopSequences._capturing_acompletion(captured)
+        )
+        with contextlib.suppress(Exception):
+            await cloned.run([UserMessage("hi")], tools=[self._tool()], tool_choice="required")
+
+        assert captured.get("tool_choice") != "required"
 
 
 class TestClaudeOnCloudProvidersImplicitTemperature:

@@ -521,7 +521,7 @@ class LiteLLMChatModel(ChatModel, ABC):
             use_strict_model_schema=self.use_strict_model_schema,
             use_strict_tool_schema=self.use_strict_tool_schema,
             middlewares=self.middlewares.copy(),
-            tool_choice_support=self.tool_choice_support.copy(),
+            tool_choice_support=self._tool_choice_support.copy(),
             settings=self._settings.copy(),
             allow_parallel_tool_calls=self.allow_parallel_tool_calls,
             ignore_parallel_tool_calls=self.ignore_parallel_tool_calls,
