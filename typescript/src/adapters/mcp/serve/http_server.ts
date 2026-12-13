@@ -18,7 +18,14 @@ const logger = Logger.root.child({
   name: "MCP HTTP server",
 });
 
-export function runServer(server: McpServer, hostname = "127.0.0.1", port = 3000) {
+export function runServer(
+  server: McpServer | (() => McpServer),
+  hostname = "127.0.0.1",
+  port = 3000,
+) {
+  // An McpServer serves one transport at a time, so every session needs its own instance.
+  const createServer = typeof server === "function" ? server : () => server;
+
   // Create Express application
   const app = express();
   app.use(express.json());
@@ -80,7 +87,7 @@ export function runServer(server: McpServer, hostname = "127.0.0.1", port = 3000
         };
 
         // Connect the transport to the MCP server
-        await server.connect(transport);
+        await createServer().connect(transport);
       } else {
         // Invalid request - no session ID or not initialization request
         res.status(400).json({
@@ -123,7 +130,7 @@ export function runServer(server: McpServer, hostname = "127.0.0.1", port = 3000
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
       delete transports[transport.sessionId];
     });
-    await server.connect(transport);
+    await createServer().connect(transport);
   });
 
   app.post("/messages", async (req: Request, res: Response) => {
@@ -153,7 +160,7 @@ export function runServer(server: McpServer, hostname = "127.0.0.1", port = 3000
   });
 
   // Start the server
-  app.listen(port, hostname, (error) => {
+  const httpServer = app.listen(port, hostname, (error) => {
     if (error) {
       logger.error(error, "Error starting server");
       process.exit(1);
@@ -199,4 +206,6 @@ export function runServer(server: McpServer, hostname = "127.0.0.1", port = 3000
     logger.debug("Server shutdown complete");
     process.exit(0);
   });
+
+  return httpServer;
 }
