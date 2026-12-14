@@ -74,6 +74,8 @@ class LocalPythonStorage(PythonStorage):
         files = os.listdir(self._local_working_dir)
         python_files = []
         for file in files:
+            if file in self._ignored_files:
+                continue
             file_path = os.path.join(self._local_working_dir, file)
             if not os.path.isfile(file_path):
                 continue
