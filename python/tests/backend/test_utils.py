@@ -189,3 +189,33 @@ def test_empty_guided_tool_name(monkeypatch: pytest.MonkeyPatch) -> None:
             allow_top_level_union=True,
             use_enum_for_tool_names=True,
         )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_parallel_tool_calls_with_fallback_tool(wrapped: bool) -> None:
+    _, validator = generate_tool_union_schema(
+        [tool_sum, tool_greet],
+        strict=False,
+        allow_parallel_tool_calls=True,
+        allow_top_level_union=not wrapped,
+        fallback_tool=tool_sum,
+    )
+
+    def validate(value: Any) -> Any:
+        result: Any = validator.model_validate(value)
+        return (result.item if wrapped else result).model_dump()
+
+    calls = [
+        {"name": "tool_sum", "parameters": {"a": 1, "b": 2}},
+        {"name": "tool_greet", "parameters": {"name": 3}},
+    ]
+    expected = [dict(call) for call in calls]
+    assert validate([dict(call) for call in calls]) == expected
+    if wrapped:
+        assert validate({"item": [dict(call) for call in calls]}) == expected
+
+    # A single call or bare parameters still resolve, now as a one-item list.
+    assert validate({"name": "tool_sum", "parameters": {"a": 1, "b": 2}}) == [expected[0]]
+    assert validate({"a": 1, "b": 2}) == [expected[0]]
+    assert validate([{"a": 1, "b": 2}, {"name": "tool_greet", "parameters": {"name": 3}}]) == expected

@@ -246,25 +246,32 @@ def generate_tool_union_schema(
                 if not fallback_tool or obj is None:
                     return super().model_validate(obj, **kwargs)
 
-                if not isinstance(obj, dict):
-                    obj = {"name": fallback_tool.name, "parameters": obj}
-                    assert isinstance(obj, dict)
+                fallback_name = fallback_tool.name
 
-                final = obj
-                if BaseClass is WrappedRootModel:
-                    if obj.get("item") is None:
-                        final = {"item": obj}
-                    else:
-                        obj = obj["item"]
-                        assert isinstance(obj, dict)
+                def with_fallback(call: Any) -> dict[str, Any]:
+                    if not isinstance(call, dict):
+                        return {"name": fallback_name, "parameters": call}
 
-                # Tool Schema
-                if obj.get("name") is None:
-                    obj["name"] = fallback_tool.name
+                    # Tool Schema
+                    if call.get("name") is None:
+                        call["name"] = fallback_name
 
-                if "parameters" not in obj:
-                    obj["parameters"] = exclude_keys_inplace(obj, set(obj.keys()) - {"name"})
+                    if "parameters" not in call:
+                        call["parameters"] = exclude_keys_inplace(call, set(call.keys()) - {"name"})
 
+                    return call
+
+                if BaseClass is WrappedRootModel and isinstance(obj, dict) and obj.get("item") is not None:
+                    obj = obj["item"]
+
+                # With parallel tool calls the schema is a list of calls: complete each call on its own
+                # instead of treating the whole list as the fallback tool's parameters.
+                value: Any = (
+                    [with_fallback(call) for call in (obj if isinstance(obj, list) else [obj])]
+                    if allow_parallel_tool_calls
+                    else with_fallback(obj)
+                )
+                final = {"item": value} if BaseClass is WrappedRootModel else value
                 return super().model_validate(final, **kwargs)
 
         schema = AvailableTools

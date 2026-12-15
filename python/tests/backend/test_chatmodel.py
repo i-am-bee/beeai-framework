@@ -464,3 +464,56 @@ async def test_cache_skips_a_stream_aborted_by_a_listener() -> None:
     replayed = await model.run(messages, stream=True)
     assert replayed.get_text_content() == "Hello world, how are you?"
     assert model.calls == 2
+
+
+class JSONToolCallsModel(ChatModel):
+    """Answers with the given text, like a model that has no native tool calling."""
+
+    model_id = "json_tool_calls_model"
+    # pyrefly: ignore [bad-override]
+    provider_id = "ollama"
+
+    def __init__(self, text: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.text = text
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create(self, input: ChatModelInput, _: RunContext) -> ChatModelOutput:
+        return ChatModelOutput(output=[AssistantMessage(self.text)])
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create_stream(self, input: ChatModelInput, _: RunContext) -> AsyncGenerator[ChatModelOutput]:
+        yield ChatModelOutput(output=[AssistantMessage(self.text)])
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("supports_top_level_unions", [True, False])
+async def test_parallel_tool_calls_via_response_format_with_fallback_tool(supports_top_level_unions: bool) -> None:
+    @tool
+    def add(a: int, b: int) -> int:
+        """Adds two numbers."""
+        return a + b
+
+    @tool
+    def greet(name: str) -> str:
+        """Greets someone."""
+        return f"Hello {name}"
+
+    calls = [{"name": "add", "parameters": {"a": 1, "b": 2}}, {"name": "greet", "parameters": {"name": "Bee"}}]
+    model = JSONToolCallsModel(
+        json.dumps(calls),
+        model_supports_tool_calling=False,
+        allow_parallel_tool_calls=True,
+        supports_top_level_unions=supports_top_level_unions,
+    )
+    response = await model.run(
+        [UserMessage("Add 1 and 2, then greet Bee.")],
+        tools=[add, greet],
+        tool_choice="required",
+        fallback_tool=greet,
+    )
+    assert [(call.tool_name, json.loads(call.args)) for call in response.get_tool_calls()] == [
+        ("add", {"a": 1, "b": 2}),
+        ("greet", {"name": "Bee"}),
+    ]
