@@ -506,8 +506,18 @@ class ChatModel(Runnable[ChatModelOutput]):
             validate_response_format=True if validate_response_format is None else validate_response_format,
             stream=stream if stream is not None else self.parameters.stream,
             fallback_tool=fallback_tool,
+            # Adapters forward this to the provider, so pass the value with the model defaults applied.
+            parallel_tool_calls=parallel_tool_calls,
             **exclude_keys(
-                dict(options), {"tools", "response_format", "stream", "validate_response_format", "fallback_tool"}
+                dict(options),
+                {
+                    "tools",
+                    "response_format",
+                    "stream",
+                    "validate_response_format",
+                    "fallback_tool",
+                    "parallel_tool_calls",
+                },
             ),
         ), ChatModelResponseConfig(
             response_format_schema=response_format_schema,
