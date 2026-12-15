@@ -600,3 +600,50 @@ async def test_structured_output_cut_off_by_token_limit_is_rejected(stream: bool
 
     with pytest.raises(ChatModelError, match="output token limit"):
         await model.run([UserMessage("Summarize")], response_format=ReportSchema, stream=stream)
+
+
+class InputRecordingModel(ChatModel):
+    """Records the input the adapter receives."""
+
+    model_id = "input_recording_model"
+    # pyrefly: ignore [bad-override]
+    provider_id = "ollama"
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.inputs: list[ChatModelInput] = []
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create(self, input: ChatModelInput, _: RunContext) -> ChatModelOutput:
+        self.inputs.append(input)
+        return ChatModelOutput(output=[AssistantMessage("Done")])
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create_stream(self, input: ChatModelInput, ctx: RunContext) -> AsyncGenerator[ChatModelOutput]:
+        yield await self._create(input, ctx)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("allow", "ignore", "call_value", "expected"),
+    [
+        (True, False, None, True),
+        (False, False, None, False),
+        (True, True, None, False),
+        (False, False, True, True),
+        (True, False, False, False),
+    ],
+)
+async def test_adapters_receive_the_effective_parallel_tool_calls(
+    allow: bool, ignore: bool, call_value: bool | None, expected: bool
+) -> None:
+    @tool
+    def now() -> str:
+        """Returns the current time."""
+        return "12:00"
+
+    model = InputRecordingModel(allow_parallel_tool_calls=allow, ignore_parallel_tool_calls=ignore)
+    await model.run([UserMessage("What time is it?")], tools=[now], parallel_tool_calls=call_value)
+
+    assert model.inputs[-1].parallel_tool_calls is expected
