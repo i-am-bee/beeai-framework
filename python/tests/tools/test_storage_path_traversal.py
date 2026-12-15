@@ -178,3 +178,28 @@ async def test_list_files_ignores_subdirectories(storage: LocalPythonStorage) ->
     files = await storage.list_files()
 
     assert [file.filename for file in files] == ["output.txt"]
+
+
+# ── list_files: ignored files ───────────────────────────────────────────────
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_list_files_respects_ignored_files(tmp_path: Path) -> None:
+    """Files passed in `ignored_files` must not be listed as available inputs."""
+    local = tmp_path / "local"
+    interpreter = tmp_path / "interpreter"
+    local.mkdir()
+    interpreter.mkdir()
+    (local / "keep.txt").write_text("content")
+    (local / ".gitkeep").write_text("")
+
+    storage = LocalPythonStorage(
+        local_working_dir=str(local),
+        interpreter_working_dir=str(interpreter),
+        ignored_files=[".gitkeep"],
+    )
+
+    files = await storage.list_files()
+
+    assert [file.filename for file in files] == ["keep.txt"]
