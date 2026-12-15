@@ -84,7 +84,7 @@ Only use the calculator tool if you need to perform a calculation.`;
           throw new Error("Function resolve is disabled");
         },
       },
-      { override: true, ...imports?.options },
+      { override: true },
     );
   }
 
