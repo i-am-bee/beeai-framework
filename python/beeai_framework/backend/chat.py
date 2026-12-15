@@ -646,6 +646,26 @@ class ChatModel(Runnable[ChatModelOutput]):
         if result.is_empty():
             raise EmptyChatModelResponseError()
 
+        # A reply cut off by the output token limit ends mid-JSON. Repairing it (`parse_broken_json`) would close the
+        # open strings and objects and turn the half-written arguments into a tool call that then gets executed.
+        if _is_cut_off(result) and (
+            (response.force_tool_call_via_response_format and not result.get_tool_calls())
+            or any(not tool_call.is_valid() for tool_call in result.get_tool_calls())
+        ):
+            raise ChatModelError(
+                "The model reached its output token limit before it finished the tool call "
+                f"(finish_reason={result.finish_reason!r}). Increase 'max_tokens' for your chat model.",
+                context={"output": result},
+            )
+
+        # The same holds for a requested response format: the repaired object would pass validation with cut values.
+        if _is_cut_off(result) and input.response_format and not response.force_tool_call_via_response_format:
+            raise ChatModelError(
+                "The model reached its output token limit before it finished the structured output "
+                f"(finish_reason={result.finish_reason!r}). Increase 'max_tokens' for your chat model.",
+                context={"output": result},
+            )
+
         if response.force_tool_call_via_response_format and not result.get_tool_calls():
             assert response.response_format_schema and issubclass(response.response_format_schema, BaseModel)
 
@@ -943,6 +963,14 @@ class ChatModel(Runnable[ChatModelOutput]):
                         generated_content=tool_call.model_dump_json(),
                         response=output,
                     )
+
+
+def _is_cut_off(output: ChatModelOutput) -> bool:
+    """Whether the provider stopped the reply because it reached the output token limit.
+
+    LiteLLM normalizes this to "length"; the LangChain adapter reports the provider's own value (e.g. "max_tokens").
+    """
+    return (output.finish_reason or "").lower() in {"length", "max_tokens"}
 
 
 def _create_cache_key(input: ChatModelInput) -> str:

@@ -266,7 +266,8 @@ class LiteLLMChatModel(ChatModel, ABC):
             output_structured = process_structured_output(
                 input.response_format if input.validate_response_format else None, text
             )
-            yield ChatModelOutput(output=[], output_structured=output_structured, finish_reason="stop")
+            # Keep the provider's finish_reason (e.g. "length"): a "stop" here would replace it when chunks are merged.
+            yield ChatModelOutput(output=[], output_structured=output_structured)
 
     def _transform_input(self, input: ChatModelInput) -> dict[str, Any]:
         messages: list[dict[str, Any]] = []
