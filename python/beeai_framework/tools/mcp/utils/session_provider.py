@@ -115,7 +115,10 @@ class MCPSessionProvider:
             # _recreate_cm() only works before then. Keep an unentered copy to recreate from.
             recreate_cm = getattr(client, "_recreate_cm", None)
             template = recreate_cm() if callable(recreate_cm) else None
-            self._recreate_cm = cast(Callable[[], MCPClient], template._recreate_cm) if template is not None else None
+            recreate_template = getattr(template, "_recreate_cm", None)
+            self._recreate_cm = (
+                cast(Callable[[], MCPClient], recreate_template) if callable(recreate_template) else None
+            )
 
         self._client_used = False
         self._session: ClientSession | None = None
