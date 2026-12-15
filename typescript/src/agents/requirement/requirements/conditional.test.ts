@@ -109,6 +109,20 @@ describe("ConditionalRequirement", () => {
   });
 });
 
+describe("ConditionalRequirement init", () => {
+  it("rebinds to the tools of the next agent", async () => {
+    const requirement = new ConditionalRequirement("tool_a", { maxInvocations: 1 });
+    const first = createTool("tool_a");
+    const second = createTool("tool_a");
+
+    await requirement.init([first], undefined as any);
+    await requirement.init([second], undefined as any);
+
+    expect((await requirement.run(createState(second)))[0].allowed).toBe(false);
+    expect((await requirement.run(createState(first)))[0].allowed).toBe(false);
+  });
+});
+
 describe("ConditionalRequirement onlyBefore targets", () => {
   it("accepts tool names", async () => {
     const requirement = await createRequirement({ onlyBefore: [toolB.name] });
