@@ -36,4 +36,21 @@ describe("Calculator", () => {
       }),
     );
   });
+
+  it("Uses provided imports", async () => {
+    const calculator = new CalculatorTool({
+      imports: {
+        entries: { tax: (amount: number) => amount * 0.2, evaluate: () => 1 },
+        options: { override: true },
+      },
+    });
+
+    const response = await calculator.run({ expression: "tax(100)" });
+    expect(response.result).toBe(20);
+    await expect(calculator.run({ expression: "evaluate('1')" })).rejects.toThrowError(
+      expect.objectContaining({
+        errors: [expect.objectContaining({ message: "Function evaluate is disabled" })],
+      }),
+    );
+  });
 });

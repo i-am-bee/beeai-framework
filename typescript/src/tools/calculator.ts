@@ -50,6 +50,9 @@ Only use the calculator tool if you need to perform a calculation.`;
     super(options);
     const math = create(all, config);
     this.limitedEvaluate = math.evaluate;
+    if (imports) {
+      math.import(imports.entries, imports.options);
+    }
     // Disable use of potentially vulnerable functions
     math.import(
       {
@@ -81,7 +84,7 @@ Only use the calculator tool if you need to perform a calculation.`;
           throw new Error("Function resolve is disabled");
         },
       },
-      { override: true, ...imports?.options },
+      { override: true },
     );
   }
 
