@@ -56,7 +56,7 @@ class LangChainTool(Tool[T, LangChainToolRunOptions, StringToolOutput]):
         self._tool = tool
 
     async def _run(self, input: T, options: LangChainToolRunOptions | None, context: RunContext) -> StringToolOutput:
-        langchain_runnable_config = options.langchain_runnable_config or {} if options else {}
+        langchain_runnable_config = getattr(options, "langchain_runnable_config", None) or {}
         args = (
             input if isinstance(input, dict) else input.model_dump(),
             {

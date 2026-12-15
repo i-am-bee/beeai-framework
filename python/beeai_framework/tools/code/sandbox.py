@@ -73,7 +73,7 @@ class SandboxTool(Tool[BaseModel, SandboxToolOptions, StringToolOutput]):
                     "tool_input_json": tool_input.model_dump_json()
                     if isinstance(tool_input, BaseModel)
                     else json.dumps(tool_input),
-                    "env": {**self._tool_options.env, **(options.env if options else {})},
+                    "env": {**self._tool_options.env, **(getattr(options, "env", None) or {})},
                 },
             )
 
