@@ -80,40 +80,51 @@ export class MCPServer extends Server<any, MCPServerEntry, MCPServerConfig, neve
 
   constructor(config?: MCPServerConfig) {
     super(config || new MCPServerConfig());
-    this.server = new McpServer({
+    this.server = this.createMcpServer();
+  }
+
+  protected createMcpServer() {
+    return new McpServer({
       name: this.config.name,
       version: this.config.version,
       ...this.config.settings,
     });
   }
 
-  async serve() {
-    for (const member of this.members) {
-      const factory = this.getFactory(member);
-      const entry = await factory(member);
-
+  protected registerEntries(server: McpServer, entries: MCPServerEntry[]) {
+    for (const entry of entries) {
       switch (entry.type) {
         case "tool":
-          this.server.tool(entry.name, entry.description, entry.paramsSchema, entry.callback);
+          server.tool(entry.name, entry.description, entry.paramsSchema, entry.callback);
           break;
         case "prompt":
           if ("argsSchema" in entry) {
-            this.server.prompt(entry.name, entry.description, entry.argsSchema, entry.callback);
+            server.prompt(entry.name, entry.description, entry.argsSchema, entry.callback);
           } else {
-            this.server.prompt(entry.name, entry.description, entry.callback);
+            server.prompt(entry.name, entry.description, entry.callback);
           }
           break;
         case "resource":
           if ("uri" in entry) {
-            this.server.resource(entry.name, entry.uri, entry.callback);
+            server.resource(entry.name, entry.uri, entry.callback);
           } else {
-            this.server.resource(entry.name, entry.template, entry.callback);
+            server.resource(entry.name, entry.template, entry.callback);
           }
           break;
         default:
           throw new ValueError("Input type is not supported by this server.");
       }
     }
+    return server;
+  }
+
+  async serve() {
+    const entries: MCPServerEntry[] = [];
+    for (const member of this.members) {
+      const factory = this.getFactory(member);
+      entries.push(await factory(member));
+    }
+    this.registerEntries(this.server, entries);
 
     switch (this.config.transport) {
       case "stdio":
@@ -121,7 +132,12 @@ export class MCPServer extends Server<any, MCPServerEntry, MCPServerConfig, neve
         break;
       case "sse":
       case "streamable-http":
-        runServer(this.server, this.config.hostname, this.config.port);
+        // Each HTTP session connects its own McpServer, as one can only serve one transport.
+        runServer(
+          () => this.registerEntries(this.createMcpServer(), entries),
+          this.config.hostname,
+          this.config.port,
+        );
         break;
       default: {
         // The following line ensures exhaustiveness checking at compile time.
