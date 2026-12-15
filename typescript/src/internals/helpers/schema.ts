@@ -63,6 +63,32 @@ export function createSchemaValidator<T extends AnySchemaLike>(
   return ajv.compile<FromSchemaLike<T>>(jsonSchema);
 }
 
+// Returns the index of the bracket that closes the JSON object or array at `start`, skipping strings.
+function findJsonValueEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let index = start; index < text.length; index++) {
+    const char = text[index];
+    if (inString) {
+      if (char === "\\") {
+        index++;
+      } else if (char === '"') {
+        inString = false;
+      }
+    } else if (char === '"') {
+      inString = true;
+    } else if (char === "{" || char === "[") {
+      depth++;
+    } else if (char === "}" || char === "]") {
+      depth--;
+      if (depth <= 0) {
+        return index;
+      }
+    }
+  }
+  return -1;
+}
+
 interface ParseBrokenJsonOptions {
   pair?: [string, string] | null;
 }
@@ -75,15 +101,14 @@ export function parseBrokenJson(input: string | undefined, options?: ParseBroken
     } catch {
       const pair = options?.pair;
       if (pair) {
-        // findFirstPair does not skip JSON strings, so first look for valid JSON from the opening character.
-        const [opening, closing] = pair;
-        const start = input.indexOf(opening);
-        let end = start === -1 ? -1 : input.indexOf(closing, start);
-        while (end !== -1) {
+        // findFirstPair does not skip JSON strings, so first try the JSON value at the opening character.
+        const start = input.indexOf(pair[0]);
+        const end = start === -1 ? -1 : findJsonValueEnd(input, start);
+        if (end !== -1) {
           try {
-            return JSON.parse(input.slice(start, end + closing.length));
+            return JSON.parse(input.slice(start, end + 1));
           } catch {
-            end = input.indexOf(closing, end + 1);
+            /* empty */
           }
         }
         const { outer } = findFirstPair(input, pair) ?? { outer: input };
