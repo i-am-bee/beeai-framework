@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -286,3 +287,52 @@ async def test_context_lines_ripgrep_truncated(tool: GrepTool, tmp_path: Path) -
             "context_after": ["HIT two", "e"],
         }
     ]
+
+
+@pytest.fixture
+def nested_tree(tmp_path: Path) -> Path:
+    for relative in ["top.py", "app.ts", "src/a.py", "src/pkg/b.py", "src/ui/c.tsx", "lib/src/d.py", "tests/t.py"]:
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("needle\n", encoding="utf-8")
+    return tmp_path
+
+
+_GLOB_CASES = [
+    ("*.py", ["lib/src/d.py", "src/a.py", "src/pkg/b.py", "tests/t.py", "top.py"]),
+    ("src/*.py", ["src/a.py"]),
+    ("src/**/*.py", ["src/a.py", "src/pkg/b.py"]),
+    ("*.{ts,tsx}", ["app.ts", "src/ui/c.tsx"]),
+    ("!tests/**", ["app.ts", "lib/src/d.py", "src/a.py", "src/pkg/b.py", "src/ui/c.tsx", "top.py"]),
+]
+
+
+def _relative_paths(data: dict[str, Any], root: Path) -> list[str]:
+    return sorted(Path(m["path"]).relative_to(root).as_posix() for m in data["matches"])
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("rg") is None, reason="ripgrep not installed")
+@pytest.mark.parametrize("glob,expected", _GLOB_CASES)
+async def test_ripgrep_glob_is_relative_to_root(
+    tool: GrepTool, nested_tree: Path, glob: str, expected: list[str]
+) -> None:
+    """ripgrep anchors a glob with a slash to its working directory, not to the searched root."""
+    result = await tool.run({"pattern": "needle", "root": str(nested_tree), "glob": glob})
+    data = result.to_json_safe()
+    assert data["used_ripgrep"] is True
+    assert _relative_paths(data, nested_tree) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("glob,expected", _GLOB_CASES)
+async def test_stdlib_glob_matches_ripgrep(
+    tool: GrepTool, nested_tree: Path, glob: str, expected: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import beeai_framework.tools.filesystem.grep_tool as grep_mod
+
+    monkeypatch.setattr(grep_mod.shutil, "which", lambda _name: None)
+    result = await tool.run({"pattern": "needle", "root": str(nested_tree), "glob": glob})
+    assert _relative_paths(result.to_json_safe(), nested_tree) == expected

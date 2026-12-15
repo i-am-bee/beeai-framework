@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -27,6 +28,57 @@ def _add_context(match: dict[str, Any], lines: dict[int, str], context_lines: in
     line = match["line"]
     match["context_before"] = [lines[n] for n in range(line - context_lines, line) if n in lines]
     match["context_after"] = [lines[n] for n in range(line + 1, line + context_lines + 1) if n in lines]
+
+
+def _glob_regex(glob: str) -> re.Pattern[str]:
+    """Translate one ripgrep (gitignore-style) glob into a regex over a root-relative POSIX path."""
+    if "{" in glob and "}" in glob:
+        start = glob.index("{")
+        end = glob.index("}", start)
+        alternatives = "|".join(
+            _glob_regex(glob[:start] + alt + glob[end + 1 :]).pattern for alt in glob[start + 1 : end].split(",")
+        )
+        return re.compile(f"(?:{alternatives})")
+    # Like .gitignore, a glob without a slash matches a name at any depth.
+    anchored = "/" in glob.rstrip("/")
+    glob = glob.strip("/") if anchored else glob.rstrip("/")
+    out: list[str] = []
+    i = 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append("[^/]")
+            i += 1
+        elif glob[i] == "[" and "]" in glob[i + 1 :]:
+            end = glob.index("]", i + 1)
+            body = glob[i + 1 : end]
+            out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
+            i = end + 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
+    return re.compile(("" if anchored else "(?:.*/)?") + "".join(out))
+
+
+def _glob_matches(relative_path: str, glob: str) -> bool:
+    """Match a root-relative POSIX file path against `glob` the way `rg --glob` run from the root does.
+
+    A plain glob keeps only the files it matches; a glob starting with `!` drops
+    the files it matches and everything under a directory it matches.
+    """
+    if glob.startswith("!"):
+        regex = _glob_regex(glob[1:])
+        parts = relative_path.split("/")
+        return not any(regex.fullmatch("/".join(parts[:n])) for n in range(1, len(parts) + 1))
+    return _glob_regex(glob).fullmatch(relative_path) is not None
 
 
 class GrepToolInput(BaseModel):
@@ -78,10 +130,17 @@ class GrepTool(Tool[GrepToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]
             args.extend(["-A", str(input.context_lines), "-B", str(input.context_lines)])
         if input.glob:
             args.extend(["--glob", input.glob])
-        args.extend(["--", input.pattern, input.root])
+        # ripgrep matches a glob such as "src/**" against paths relative to its
+        # working directory, so search "." from inside a root directory.
+        root_dir = os.path.expanduser(input.root) if os.path.isdir(os.path.expanduser(input.root)) else None
+        args.extend(["--", input.pattern, "." if root_dir else input.root])
 
         process = await asyncio.create_subprocess_exec(
-            *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            *args,
+            cwd=root_dir,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
         stdout_bytes, stderr_bytes = await process.communicate()
         if process.returncode not in (0, 1):
@@ -112,6 +171,9 @@ class GrepTool(Tool[GrepToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]
                 continue
             data = event.get("data", {})
             path_text = data.get("path", {}).get("text", "")
+            if root_dir:
+                # Report paths under the root, as a search of the root itself would.
+                path_text = os.path.join(root_dir, path_text.removeprefix("." + os.sep))
             # ripgrep keeps the line terminator, including the "\r" of a CRLF file.
             line_text = data.get("lines", {}).get("text", "").removesuffix("\n").removesuffix("\r")
             lines_by_path.setdefault(path_text, {})[data.get("line_number")] = line_text
@@ -152,7 +214,7 @@ class GrepTool(Tool[GrepToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]
                 continue
             if any(part in _DEFAULT_SKIP_DIRS for part in path.relative_to(root).parts):
                 continue
-            if input.glob and not path.match(input.glob):
+            if input.glob and not _glob_matches(path.relative_to(root).as_posix(), input.glob):
                 continue
             try:
                 with path.open("r", encoding="utf-8", errors="replace") as fh:
