@@ -86,6 +86,27 @@ async def test_read_line_and_limit(tmp_path: Path) -> None:
     assert result.get_text_content() == "b\nc\n"
 
 
+# A form feed (as in GNU-style sources) or U+2028 in a file: `str.splitlines` would break
+# there, so read_file(line=N) returned different lines than the line numbers grep reports.
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("separator", ["\x0c", "\u2028", "\x85"])
+async def test_read_line_numbers_ignore_non_newline_separators(tmp_path: Path, separator: str) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text(f"alpha\n{separator}beta\ngamma\n", encoding="utf-8", newline="\n")
+    result = await FileReadTool().run({"path": str(target), "line": 3, "limit": 1})
+    assert result.get_text_content() == "gamma\n"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_edit_diff_line_numbers_ignore_form_feed(tmp_path: Path) -> None:
+    target = tmp_path / "a.txt"
+    target.write_text("one\n\x0ctwo\nthree\nfour\n", encoding="utf-8", newline="\n")
+    result = await FileEditTool().run({"path": str(target), "mode": "replace", "old": "four", "new": "4"})
+    assert "@@ -1,4 +1,4 @@" in result.result["diff"]
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_read_requires_absolute_path() -> None:
