@@ -217,6 +217,27 @@ export abstract class ChatModel extends Serializable {
                 throw new EmptyChatModelResponseError();
               }
 
+              // A reply cut off by the output token limit ends mid-JSON. Repairing it would close the open
+              // strings and objects and turn the half-written arguments into a tool call that gets executed.
+              if (result.finishReason === "length") {
+                const toolCalls = result.getToolCalls();
+                const expectsTextToolCall =
+                  isEmpty(toolCalls) &&
+                  (forceToolCallViaResponseFormat ||
+                    input.toolChoice === "required" ||
+                    input.toolChoice instanceof Tool);
+                if (
+                  expectsTextToolCall ||
+                  toolCalls.some((toolCall) => !isCompleteToolCall(toolCall))
+                ) {
+                  throw new ChatModelError(
+                    `The model reached its output token limit before it finished the tool call. Increase 'maxTokens' for your chat model.`,
+                    [],
+                    { isRetryable: false, context: { finishReason: result.finishReason } },
+                  );
+                }
+              }
+
               if (
                 isEmpty(result.getToolCalls()) &&
                 (forceToolCallViaResponseFormat ||
@@ -452,6 +473,14 @@ Validation Errors: {{errors}}`,
         );
 
         const textResponse = response.getTextContent();
+        // The repaired object of a reply cut off by the output token limit would pass validation with cut values.
+        if (response.finishReason === "length") {
+          throw new ChatModelError(
+            `The model reached its output token limit before it finished the structured output. Increase 'maxTokens' for your chat model.`,
+            [],
+            { isRetryable: false, context: { finishReason: response.finishReason } },
+          );
+        }
         const object: T = parseBrokenJson(textResponse, { pair: ["{", "}"] });
         const validator = createSchemaValidator(schema) as ValidateFunction<T>;
 
@@ -779,4 +808,20 @@ function cloneSync<T extends Serializable>(serializable: T): T {
   }
 
   return target;
+}
+
+// isToolCallValid accepts arguments that only parse once repaired, so check that they parse as they are.
+function isCompleteToolCall(toolCall: ToolCallPart): boolean {
+  if (!isToolCallValid(toolCall)) {
+    return false;
+  }
+  if (!isString(toolCall.input)) {
+    return true;
+  }
+  try {
+    JSON.parse(toolCall.input);
+    return true;
+  } catch {
+    return false;
+  }
 }
