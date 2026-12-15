@@ -5,6 +5,8 @@
 
 import { ChatModel, ChatModelInput, ChatModelOutput, ChatModelUsage } from "@/backend/chat.js";
 import { AssistantMessage, UserMessage } from "@/backend/message.js";
+import { DynamicTool, StringToolOutput } from "@/tools/base.js";
+import { ChatModelError } from "@/backend/errors.js";
 import { Emitter } from "@/emitter/emitter.js";
 import { GetRunContext } from "@/context.js";
 import { Serializer } from "@/serializer/serializer.js";
@@ -209,5 +211,121 @@ describe("ChatModel createStructure retries", () => {
       }),
     ).rejects.toThrow();
     expect(spy).toHaveBeenCalledTimes(expectedCalls);
+  });
+});
+
+/** Returns a fixed reply that the provider stopped at the output token limit. */
+class CutOffChatModel extends TestChatModel {
+  constructor(protected readonly reply: () => ChatModelOutput) {
+    super();
+  }
+
+  async _create(_input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+    return this.reply();
+  }
+}
+
+describe("ChatModel output cut off by the token limit", () => {
+  const writeFile = new DynamicTool({
+    name: "write_file",
+    description: "Write content to a file.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string" } },
+      required: ["path", "content"],
+    },
+    handler: async () => new StringToolOutput("done"),
+  });
+  const toolCall = (input: string) =>
+    new ChatModelOutput(
+      [
+        new AssistantMessage([
+          { type: "tool-call", toolCallId: "call_1", toolName: "write_file", input },
+        ]),
+      ],
+      undefined,
+      "length",
+    );
+
+  it("rejects a tool call written as text that was cut off", async () => {
+    const model = new CutOffChatModel(
+      () =>
+        new ChatModelOutput(
+          [
+            new AssistantMessage(
+              '{"name": "write_file", "parameters": {"path": "a.md", "content": "Rev',
+            ),
+          ],
+          undefined,
+          "length",
+        ),
+    );
+    const createSpy = vi.spyOn(model, "_create");
+
+    await expect(
+      model.create({
+        messages: [new UserMessage("Save the report")],
+        tools: [writeFile],
+        toolChoice: "required",
+        maxRetries: 3,
+      }),
+    ).rejects.toThrow(/output token limit/);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])(
+    "rejects a native tool call that was cut off (stream: %s)",
+    async (stream) => {
+      const model = new CutOffChatModel(() => toolCall('{"path": "a.md", "content": "Rev'));
+      const createSpy = vi.spyOn(model, "_create");
+
+      const error = await model
+        .create({
+          messages: [new UserMessage("Save the report")],
+          tools: [writeFile],
+          toolChoice: "required",
+          stream,
+          maxRetries: 3,
+        })
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(ChatModelError);
+      expect(error.message).toMatch(/output token limit/);
+      // The same request would be cut off again.
+      expect(createSpy).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps a complete tool call even when the reply hit the token limit", async () => {
+    const model = new CutOffChatModel(() => toolCall('{"path": "a.md", "content": "done"}'));
+
+    const result = await model.create({
+      messages: [new UserMessage("Save the report")],
+      tools: [writeFile],
+      toolChoice: "required",
+    });
+    expect(result.getToolCalls().map((call) => call.input)).toEqual([
+      { path: "a.md", content: "done" },
+    ]);
+  });
+
+  it("rejects structured output that was cut off", async () => {
+    const model = new CutOffChatModel(
+      () =>
+        new ChatModelOutput(
+          [new AssistantMessage('{"title": "Q3", "summary": "Revenue grew by')],
+          undefined,
+          "length",
+        ),
+    );
+    const createSpy = vi.spyOn(model, "_create");
+
+    await expect(
+      model.createStructure({
+        messages: [new UserMessage("Summarize")],
+        schema: z.object({ title: z.string(), summary: z.string() }),
+        maxRetries: 3,
+      }),
+    ).rejects.toThrow(/output token limit/);
+    expect(createSpy).toHaveBeenCalledTimes(1);
   });
 });
