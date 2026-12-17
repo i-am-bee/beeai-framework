@@ -3,8 +3,33 @@
 
 import pytest
 
-from beeai_framework.backend import AssistantMessage, ChatModelOutput
+from beeai_framework.backend import AssistantMessage, ChatModelOutput, UserMessage
+from beeai_framework.backend.errors import EmptyChatModelResponseError
+from beeai_framework.backend.message import MessageFileContent
 from beeai_framework.backend.types import ChatModelUsage
+from tests.agents._scripted import ScriptedChatModel, tool_call_message
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_empty_text_is_an_empty_response() -> None:
+    model = ScriptedChatModel([[AssistantMessage("")]])
+
+    with pytest.raises(EmptyChatModelResponseError):
+        await model.run([UserMessage("hi")], max_retries=0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "result",
+    [
+        ChatModelOutput(output=[tool_call_message("weather", {})]),
+        ChatModelOutput(output=[AssistantMessage("")], output_structured={}),
+        ChatModelOutput(output=[AssistantMessage(""), UserMessage(MessageFileContent(file_id="doc"))]),
+    ],
+)
+def test_non_text_output_is_not_empty(result: ChatModelOutput) -> None:
+    assert not result.is_empty()
 
 
 @pytest.mark.unit
