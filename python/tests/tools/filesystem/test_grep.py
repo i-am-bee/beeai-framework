@@ -1,21 +1,62 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from beeai_framework.tools.filesystem import GrepTool
+from beeai_framework.tools import ToolError, ToolRunOptions
+from beeai_framework.tools.filesystem import GrepTool, grep_tool
 
 
 @pytest.fixture
 def tool() -> GrepTool:
     return GrepTool()
+
+
+@pytest.fixture
+def ripgrep_process(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    process = Mock(returncode=None, communicate=AsyncMock(), wait=AsyncMock())
+    monkeypatch.setattr(shutil, "which", lambda _: "rg")
+    monkeypatch.setattr(grep_tool.asyncio, "create_subprocess_exec", AsyncMock(return_value=process))
+    return process
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("returncode", [None, 0])
+async def test_ripgrep_timeout(tool: GrepTool, ripgrep_process: Mock, returncode: int | None) -> None:
+    ripgrep_process.returncode = returncode
+    ripgrep_process.communicate.side_effect = asyncio.Event().wait
+
+    with pytest.raises(ToolError, match="timed out"):
+        await tool.run({"pattern": "cat"}, ToolRunOptions(timeout=0.05))
+
+    ripgrep_process.communicate.assert_awaited_once()
+    if returncode is None:
+        ripgrep_process.kill.assert_called_once_with()
+    else:
+        ripgrep_process.kill.assert_not_called()
+    ripgrep_process.wait.assert_awaited_once()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_ripgrep_completed_search(tool: GrepTool, ripgrep_process: Mock) -> None:
+    ripgrep_process.returncode = 1
+    ripgrep_process.communicate.return_value = (b"", b"")
+
+    result = await tool.run({"pattern": "cat"})
+
+    assert result.to_json_safe() == {"matches": [], "truncated": False, "used_ripgrep": True}
+    ripgrep_process.kill.assert_not_called()
 
 
 @pytest.fixture
