@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Self
 
@@ -142,7 +143,18 @@ class GrepTool(Tool[GrepToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout_bytes, stderr_bytes = await process.communicate()
+        # Keep draining both pipes until the child exits, even if the tool times out.
+        communication = asyncio.create_task(process.communicate())
+        try:
+            stdout_bytes, stderr_bytes = await asyncio.shield(communication)
+        except asyncio.CancelledError:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.kill()
+            await process.wait()
+            communication.cancel()
+            await asyncio.gather(communication, return_exceptions=True)
+            raise
         if process.returncode not in (0, 1):
             searches = 0
             for raw_line in stdout_bytes.splitlines():
