@@ -28,4 +28,15 @@ describe("Unconstrained Memory", () => {
     await memory.splice(0, 2, createMessage(1), createMessage(2));
     expect(memory.messages).toStrictEqual(messages);
   });
+
+  it("Splice with a negative deleteCount deletes nothing", async () => {
+    const memory = new UnconstrainedMemory();
+    const messages = [createMessage(1), createMessage(2), createMessage(3)];
+    await memory.addMany(messages);
+
+    const deleted = await memory.splice(0, -1);
+
+    expect(deleted).toStrictEqual([]);
+    expect(memory.messages).toStrictEqual(messages);
+  });
 });

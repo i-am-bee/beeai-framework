@@ -17,3 +17,16 @@ async def test_delete_many_with_filtered_memory_iterator() -> None:
     await memory.delete_many(message for message in memory if message.text == "old")
 
     assert memory.messages == [keep]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_splice_with_negative_delete_count_deletes_nothing() -> None:
+    memory = UnconstrainedMemory()
+    messages = [UserMessage("a"), UserMessage("b"), UserMessage("c")]
+    await memory.add_many(messages)
+
+    deleted = await memory.splice(0, -1)
+
+    assert deleted == []
+    assert memory.messages == messages
