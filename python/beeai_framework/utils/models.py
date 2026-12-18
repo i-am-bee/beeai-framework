@@ -152,12 +152,45 @@ class JSONSchemaModel(ABC, BaseModel):
             if param_name in required and "default" not in param and "const" not in param:
                 field_default = ...
 
+            def constraints_for(json_type: Any) -> dict[str, Any]:
+                # Each keyword only constrains values of its own JSON type;
+                # applying it to another Python type makes Pydantic reject
+                # every value instead of ignoring the keyword.
+                constraints: dict[str, Any] = {}
+                if json_type == "string":
+                    constraints["pattern"] = _to_pattern(param.get("pattern"))
+                    constraints["min_length"] = param.get("minLength")
+                    constraints["max_length"] = param.get("maxLength")
+                elif json_type in ("integer", "number"):
+                    constraints["ge"] = param.get("minimum")
+                    constraints["le"] = param.get("maximum")
+                    # Draft 4 wrote exclusive bounds as boolean modifiers of
+                    # minimum/maximum; later drafts use the bound itself.
+                    exclusive_minimum = param.get("exclusiveMinimum")
+                    if exclusive_minimum is True:
+                        constraints["gt"] = constraints.pop("ge")
+                    elif isinstance(exclusive_minimum, int | float) and not isinstance(exclusive_minimum, bool):
+                        constraints["gt"] = exclusive_minimum
+                    exclusive_maximum = param.get("exclusiveMaximum")
+                    if exclusive_maximum is True:
+                        constraints["lt"] = constraints.pop("le")
+                    elif isinstance(exclusive_maximum, int | float) and not isinstance(exclusive_maximum, bool):
+                        constraints["lt"] = exclusive_maximum
+                    multiple_of = param.get("multipleOf")
+                    if isinstance(multiple_of, int | float) and multiple_of > 0:
+                        constraints["multiple_of"] = multiple_of
+                elif json_type == "array":
+                    constraints["min_length"] = param.get("minItems")
+                    constraints["max_length"] = param.get("maxItems")
+                elif json_type == "object":
+                    constraints["min_length"] = param.get("minProperties")
+                    constraints["max_length"] = param.get("maxProperties")
+                return {key: value for key, value in constraints.items() if value is not None}
+
             target_field = Field(
                 description=param.get("description"),
                 default=field_default,
-                pattern=None if scoped else _to_pattern(param.get("pattern")),
-                ge=None if scoped else param.get("minimum"),
-                le=None if scoped else param.get("maximum"),
+                **({} if scoped else constraints_for(param.get("type"))),
             )
 
             if one_of:
@@ -191,17 +224,24 @@ class JSONSchemaModel(ABC, BaseModel):
                     for idx, t in enumerate(raw_type):
                         if t == "null":
                             continue
-                        unscoped = {k: v for k, v in param.items() if k not in ("pattern", "minimum", "maximum")}
+                        constraint_keywords = (
+                            "pattern",
+                            "minimum",
+                            "maximum",
+                            "exclusiveMinimum",
+                            "exclusiveMaximum",
+                            "multipleOf",
+                            "minLength",
+                            "maxLength",
+                            "minItems",
+                            "maxItems",
+                            "minProperties",
+                            "maxProperties",
+                        )
+                        unscoped = {k: v for k, v in param.items() if k not in constraint_keywords}
                         tmp_name = f"{param_name}_{idx}"
                         variant = create_field(tmp_name, {**unscoped, "type": t}, {tmp_name})[0]
-                        constraints = (
-                            {"pattern": _to_pattern(param.get("pattern"))}
-                            if t == "string"
-                            else {"ge": param.get("minimum"), "le": param.get("maximum")}
-                            if t in ("integer", "number")
-                            else {}
-                        )
-                        constraints = {k: v for k, v in constraints.items() if v is not None}
+                        constraints = constraints_for(t)
                         # pyrefly: ignore [not-a-type]
                         variants.append(Annotated[variant, Field(**constraints)] if constraints else variant)
                     target_type = Union[*variants] if len(variants) > 1 else variants[0] if variants else type(None)  # type: ignore
@@ -213,6 +253,9 @@ class JSONSchemaModel(ABC, BaseModel):
                     elif target_type is list and param.get("items"):
                         tmp_name = f"{param_name}_tmp"
                         given_field, given_field_info = create_field(tmp_name, param.get("items"), {tmp_name})  # type: ignore
+                        if given_field_info.metadata:
+                            # pyrefly: ignore [not-a-type]
+                            given_field = Annotated[given_field, *given_field_info.metadata]
                         target_type = list[given_field]  # type: ignore
 
                 is_required = param_name in required
