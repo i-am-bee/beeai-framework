@@ -223,6 +223,7 @@ class RunContext:
             context.run_params = start_event.input
 
             async def _context_storage_run() -> R:
+                context.signal.throw_if_aborted()
                 storage.set(context)
                 if start_event.output is not None:
                     return start_event.output  # type: ignore

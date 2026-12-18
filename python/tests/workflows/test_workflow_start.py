@@ -4,7 +4,8 @@
 import pytest
 from pydantic import BaseModel, Field
 
-from beeai_framework.errors import FrameworkError
+from beeai_framework.errors import AbortError, FrameworkError
+from beeai_framework.utils.cancellation import AbortController
 from beeai_framework.workflows import Workflow, WorkflowRunOptions
 
 
@@ -18,6 +19,20 @@ def make_workflow() -> Workflow[StartState]:
     workflow.add_step("second", lambda state: state.visited.append("second"))
     workflow.add_step("third", lambda state: state.visited.append("third"))
     return workflow
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_already_aborted_signal_skips_first_step() -> None:
+    visited: list[str] = []
+    workflow: Workflow[StartState] = Workflow(schema=StartState)
+    workflow.add_step("first", lambda state: visited.append("first"))
+    controller = AbortController()
+    controller.abort("stop")
+
+    with pytest.raises(AbortError, match="stop"):
+        await workflow.run(StartState(), {"signal": controller.signal})
+    assert visited == []
 
 
 @pytest.mark.unit
