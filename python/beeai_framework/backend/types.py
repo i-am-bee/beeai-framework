@@ -9,6 +9,7 @@ from beeai_framework.backend.message import (
     AnyMessage,
     AssistantMessage,
     AssistantMessageContent,
+    MessageTextContent,
     MessageToolCallContent,
     dedupe_tool_calls,
 )
@@ -106,6 +107,8 @@ class ChatModelOutput(RunnableOutput):
 
         for msg in self.output:
             for chunk in msg.content:
+                if isinstance(chunk, MessageTextContent) and not chunk.text:
+                    continue
                 chunk_unpacked = (
                     chunk.model_dump(exclude_none=True, exclude_defaults=True, exclude_unset=True)
                     if isinstance(chunk, BaseModel)
