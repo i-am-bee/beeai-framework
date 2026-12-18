@@ -654,7 +654,9 @@ class ChatModel(Runnable[ChatModelOutput]):
                 await cache.set([result])
 
         if result.is_empty():
-            raise EmptyChatModelResponseError()
+            error = EmptyChatModelResponseError()
+            error.retryable = self.retry_on_empty_response
+            raise error
 
         # A reply cut off by the output token limit ends mid-JSON. Repairing it (`parse_broken_json`) would close the
         # open strings and objects and turn the half-written arguments into a tool call that then gets executed.
