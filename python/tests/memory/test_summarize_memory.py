@@ -109,8 +109,9 @@ async def test_pending_summary_respects_intervening_changes(batch: bool, operati
     for text in (summary, model.prompts[-1]):
         assert "fast-note" in text
         assert "old-note" not in text
-        assert ("slow-note" in text) == (operation == "add")
-        assert ("batch-note" in text) == (operation == "add" and batch)
+        # Only reset drops the pending write. Deleting another message must not lose it.
+        assert ("slow-note" in text) == (operation != "reset")
+        assert ("batch-note" in text) == (operation != "reset" and batch)
 
 
 @pytest.mark.asyncio

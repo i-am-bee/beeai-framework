@@ -53,13 +53,13 @@ class SummarizeMemory(BaseMemory):
         while True:
             previous = self._messages
             summary = await self._summarize_messages(previous + new_messages)
-            # Clearing memory invalidates pending writes, even if it was already empty.
+            # reset() drops pending writes, even if the memory was already empty.
             if generation != self._generation:
                 return
             if previous is self._messages:
                 self._messages = [SystemMessage(summary)]
                 return
-            # Another write replaced the summary. Retry with the new history.
+            # Another write or a deletion replaced the history. Retry with the current one.
 
     async def _summarize_messages(self, messages: list[AnyMessage]) -> str:
         """Summarize a list of messages using the LLM."""
@@ -83,12 +83,14 @@ Summary:""".format("\n".join([_format_message(msg) for msg in messages]))
 
     async def delete(self, message: AnyMessage) -> bool:
         """Delete a message from memory."""
+        remaining = self._messages.copy()
         try:
-            self._messages.remove(message)
-            self._generation += 1
-            return True
+            remaining.remove(message)
         except ValueError:
             return False
+        # Replace the list so that pending writes notice and summarize without the deleted message.
+        self._messages = remaining
+        return True
 
     def reset(self) -> None:
         """Clear all messages from memory."""
