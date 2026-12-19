@@ -6,6 +6,7 @@
 import { SummarizeMemory } from "@/memory/summarizeMemory.js";
 import { AssistantMessage, Message, ToolMessage, UserMessage } from "@/backend/message.js";
 import { ChatModel } from "@/backend/chat.js";
+import { Task } from "promise-based-task";
 
 function createSummarizer() {
   const prompts: string[] = [];
@@ -19,6 +20,80 @@ function createSummarizer() {
 }
 
 describe("Summarize Memory", () => {
+  it("discards a pending write even when reset leaves the summary unchanged", async () => {
+    const { llm, prompts } = createSummarizer();
+    const memory = new SummarizeMemory({ llm });
+
+    const pending = memory.add(new UserMessage("old"));
+    memory.reset();
+    await pending;
+
+    expect(memory.messages).toEqual([]);
+    await memory.add(new UserMessage("new"));
+    expect(prompts[1]).not.toContain("SUMMARY");
+  });
+
+  it.each(["reset", "loadSnapshot"])("stops an in-flight batch on %s", async (operation) => {
+    const started = new Task<void>();
+    const release = new Task<void>();
+    const create = vi.fn(async () => ({ getTextContent: (): string => "current" }));
+    create.mockImplementationOnce(async () => {
+      started.resolve();
+      await release;
+      return { getTextContent: () => "stale" };
+    });
+    const llm = { create } as unknown as ChatModel;
+    const memory = new SummarizeMemory({ llm });
+    const next = vi.fn(() => new UserMessage("second"));
+    function* messages() {
+      yield new UserMessage("first");
+      yield next();
+    }
+    const batch = memory.addMany(messages());
+    await started;
+
+    if (operation === "reset") {
+      memory.reset();
+      await memory.add(new UserMessage("new"));
+    } else {
+      const other = new SummarizeMemory({ llm });
+      await other.add(new UserMessage("new"));
+      memory.loadSnapshot(other.createSnapshot());
+    }
+    release.resolve();
+    await batch;
+
+    expect(memory.messages[0].text).toBe("current");
+    expect(next).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores a message yielded after a reset during iteration", async () => {
+    const { llm, prompts } = createSummarizer();
+    const memory = new SummarizeMemory({ llm });
+    async function* messages() {
+      yield new UserMessage("first");
+      memory.reset();
+      yield new UserMessage("stale");
+    }
+
+    await memory.addMany(messages());
+
+    expect(prompts).toHaveLength(1);
+    expect(memory.messages).toEqual([]);
+  });
+
+  it("uses each summary for the next message in an uninterrupted batch", async () => {
+    const { llm, prompts } = createSummarizer();
+    const memory = new SummarizeMemory({ llm });
+
+    await memory.addMany([new UserMessage("first"), new UserMessage("second")]);
+
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("SUMMARY");
+    expect(prompts[1]).toContain("user: second");
+  });
+
   it("Includes tool calls and tool results in the summary prompt", async () => {
     const { llm, prompts } = createSummarizer();
     const memory = new SummarizeMemory({ llm });
