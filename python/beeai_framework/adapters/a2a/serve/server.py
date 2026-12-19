@@ -301,6 +301,9 @@ class A2AServer(
                 # Let the agent card server's lifetime control gRPC, including on cancellation.
                 try:
                     await http_server.serve()
+                    # uvicorn re-raises Ctrl+C on exit, so asyncio cancels this task. Let the cancellation
+                    # surface here, otherwise it would interrupt the graceful gRPC stop below.
+                    await asyncio.sleep(0)
                 finally:
                     await shutdown()
         finally:

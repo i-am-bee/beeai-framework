@@ -194,6 +194,36 @@ async def test_grpc_server_shutdown(monkeypatch: pytest.MonkeyPatch, sig: signal
     set_signal.assert_not_called()
 
 
+async def test_grpc_server_stops_gracefully_after_ctrl_c_without_signal_handlers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", Mock(side_effect=NotImplementedError))
+    stopped: list[float] = []
+
+    async def stop(grace: float) -> None:
+        await asyncio.sleep(0)  # a pending cancellation would be raised here
+        stopped.append(grace)
+
+    grpc_server = Mock(start=AsyncMock(), stop=stop)
+    monkeypatch.setattr(a2a_server.grpc.aio, "server", lambda: grpc_server)
+    monkeypatch.setattr(a2a_server.a2a_routes, "create_agent_card_routes", lambda _: [])
+    monkeypatch.setattr(a2a_server.reflection, "enable_server_reflection", Mock())
+
+    async def serve_card() -> None:
+        # uvicorn re-raises SIGINT when it exits and asyncio.run() then cancels the main task
+        main_task.cancel()
+
+    monkeypatch.setattr(a2a_server.uvicorn, "Server", lambda _: Mock(serve=serve_card))
+    handler = Mock(aclose=AsyncMock())
+    server = A2AServer(config=A2AServerConfig(protocol="grpc"))
+    main_task = asyncio.create_task(server._start_grpc_server(a2a_types.AgentCard(), handler))
+    with pytest.raises(asyncio.CancelledError):
+        await main_task
+
+    assert stopped == [5]
+    handler.aclose.assert_awaited_once_with()
+
+
 async def test_a2a_agent_sends_files_to_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
     llm = ScriptedChatModel([[final_answer_message("a PNG")]])
 
