@@ -199,6 +199,8 @@ class DefaultRunner(BaseRunner):
                 tools=self._input.tools if self.use_native_tool_calling else None,
             ).observe(lambda llm_emitter: llm_emitter.on("new_token", on_new_token))
 
+            if not self._input.stream:
+                await parser.add(output.get_text_content())
             await parser.end()
 
             await self.memory.delete_many(
