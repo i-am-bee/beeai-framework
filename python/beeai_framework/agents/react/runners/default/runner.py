@@ -179,6 +179,12 @@ class DefaultRunner(BaseRunner):
             parser.emitter.on("update", on_update)
             parser.emitter.on("partial_update", on_partial_update)
 
+            def should_stop() -> bool:
+                return parser.partial_state.get("tool_output") is not None or (
+                    parser.partial_state.get("tool_input") is not None
+                    and parser.partial_state.get("final_answer") is not None
+                )
+
             async def on_new_token(data: ChatModelNewTokenEvent, event: EventMeta) -> None:
                 if parser.done:
                     data.abort()
@@ -187,10 +193,7 @@ class DefaultRunner(BaseRunner):
                 chunk = data.value.get_text_content()
                 await parser.add(chunk)
 
-                if parser.partial_state.get("tool_output") is not None or (
-                    parser.partial_state.get("tool_input") is not None
-                    and parser.partial_state.get("final_answer") is not None
-                ):
+                if should_stop():
                     data.abort()
 
             output: ChatModelOutput = await self._input.llm.run(
@@ -199,6 +202,12 @@ class DefaultRunner(BaseRunner):
                 tools=self._input.tools if self.use_native_tool_calling else None,
             ).observe(lambda llm_emitter: llm_emitter.on("new_token", on_new_token))
 
+            if not self._input.stream:
+                # No `new_token` events here. Stop where a stream would be aborted, so that a tool output or a final
+                # answer the model made up after its tool call is not emitted.
+                for line in output.get_text_content().splitlines(keepends=True):
+                    if not should_stop():
+                        await parser.add(line)
             await parser.end()
 
             await self.memory.delete_many(
