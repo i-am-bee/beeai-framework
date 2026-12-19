@@ -3,8 +3,9 @@
 
 import pytest
 
-from beeai_framework.agents.react import ReActAgent
+from beeai_framework.agents.react import ReActAgent, ReActAgentUpdateEvent
 from beeai_framework.backend import AssistantMessage
+from beeai_framework.emitter import Emitter, EventMeta
 from beeai_framework.memory import UnconstrainedMemory
 from beeai_framework.parsers.line_prefix import LinePrefixParserError
 from tests.agents._scripted import ScriptedChatModel, weather_tool
@@ -43,6 +44,39 @@ async def test_tool_input_and_final_answer(stream: bool) -> None:
     assert result.last_message.text == "sunny"
     assert model.call_count == 2
     assert all(request.stream is stream for request in model.inputs)
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_made_up_answer_after_tool_call_is_not_emitted() -> None:
+    model = ScriptedChatModel(
+        [
+            [
+                AssistantMessage(
+                    'Thought: check\nFunction Name: weather_tool\nFunction Input: {"city": "Paris"}\n'
+                    "Function Output: rainy\nFinal Answer: rainy"
+                )
+            ],
+            [AssistantMessage("Thought: done\nFinal Answer: sunny")],
+        ]
+    )
+    agent = ReActAgent(llm=model, memory=UnconstrainedMemory(), tools=[weather_tool], stream=False)
+    answers: list[str] = []
+
+    def on_update(data: ReActAgentUpdateEvent, event: EventMeta) -> None:
+        if data.update.key == "final_answer":
+            answers.append(data.update.value)
+
+    def observe(emitter: Emitter) -> None:
+        emitter.on("update", on_update)
+        emitter.on("partial_update", on_update)
+
+    result = await agent.run("Weather in Paris?", max_iterations=2).observe(observe)
+
+    assert result.iterations[0].state.tool_output == "sunny in Paris"
+    assert result.last_message.text == "sunny"
+    assert set(answers) == {"sunny"}
+    assert model.call_count == 2
 
 
 @pytest.mark.unit
