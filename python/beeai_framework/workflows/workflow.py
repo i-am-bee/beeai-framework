@@ -56,9 +56,9 @@ class Workflow(Generic[T, K]):
             namespace=["workflow", to_safe_word(self._name)],
             creator=self,
             events={
-                "start": WorkflowStartEvent[T, K],
-                "success": WorkflowSuccessEvent[T, K],
-                "error": WorkflowErrorEvent[T, K],
+                "start": WorkflowStartEvent[T, Any],
+                "success": WorkflowSuccessEvent[T, Any],
+                "error": WorkflowErrorEvent[T, Any],
             },
         )
 
@@ -115,26 +115,30 @@ class Workflow(Generic[T, K]):
     def run(
         self, state: ModelLike[T], options: ModelLike[WorkflowRunOptions[K]] | None = None
     ) -> Run[WorkflowRun[T, K]]:
-        options = to_model_optional(WorkflowRunOptions[K], options)
+        # K can be any step key type. Pydantic falls back to str when
+        # parameterized with the unresolved K; the step map validates the key.
+        options = to_model_optional(WorkflowRunOptions[Any], options)
 
         async def handler(context: RunContext) -> WorkflowRun[T, K]:
-            run = WorkflowRun[T, K](state=to_model(self._schema, state))
+            run = WorkflowRun[T, Any](state=to_model(self._schema, state))
             # handlers = WorkflowRunContext(steps=run.steps, signal=context.signal, abort=lambda r: context.abort(r))
-            next = (
-                self._find_step((options.start if options else None) or self.start_step or self.step_names[0]).current
-                or Workflow.END
-            )
+            start = options.start if options is not None else None
+            if start is None:
+                start = self.start_step
+            if start is None:
+                start = self.step_names[0]
+            next: K | Literal["__end__"] = self._find_step(start).current
 
-            while next and next != Workflow.END:
+            while next is not None and next != Workflow.END:
                 # pyrefly: ignore [no-matching-overload]
                 step = self.steps.get(next)
                 if step is None:
                     raise WorkflowError(f"Step '{next}' was not found.")
 
-                await context.emitter.emit("start", WorkflowStartEvent[T, K](run=run, step=next))
+                await context.emitter.emit("start", WorkflowStartEvent[T, Any](run=run, step=next))
 
                 try:
-                    step_res = WorkflowStepRes[T, K](name=next, state=run.state.model_copy(deep=True))
+                    step_res = WorkflowStepRes[T, Any](name=next, state=run.state.model_copy(deep=True))
                     run.steps.append(step_res)
 
                     step_next: Any = await ensure_async(step.handler)(step_res.state)
@@ -147,19 +151,21 @@ class Workflow(Generic[T, K]):
                         next = run.steps[0].name
                     elif step_next == Workflow.PREV:
                         # pyrefly: ignore [bad-argument-type]
-                        next = self._find_step(next).prev or Workflow.END
+                        prev = self._find_step(next).prev
+                        next = Workflow.END if prev is None else prev
                     elif step_next == Workflow.SELF:
                         # pyrefly: ignore [bad-argument-type]
                         next = self._find_step(next).current
                     elif step_next is None or step_next == Workflow.NEXT:
                         # pyrefly: ignore [bad-argument-type]
-                        next = self._find_step(next).next or Workflow.END
+                        successor = self._find_step(next).next
+                        next = Workflow.END if successor is None else successor
                     else:
                         next = step_next
 
                     await context.emitter.emit(
                         "success",
-                        WorkflowSuccessEvent[T, K](
+                        WorkflowSuccessEvent[T, Any](
                             run=run.model_copy(),
                             state=run.state,
                             step=step_res.name,
@@ -170,7 +176,7 @@ class Workflow(Generic[T, K]):
                     err = FrameworkError.ensure(e)
                     await context.emitter.emit(
                         "error",
-                        WorkflowErrorEvent[T, K](
+                        WorkflowErrorEvent[T, Any](
                             run=run.model_copy(),
                             step=next,
                             error=err,
@@ -192,7 +198,7 @@ class Workflow(Generic[T, K]):
 
     def _find_step(self, current: K) -> WorkflowState[K]:
         index = self.step_names.index(current)
-        return WorkflowState[K](
+        return WorkflowState[Any](
             prev=self.step_names[index - 1] if 0 <= index - 1 < len(self.step_names) else None,
             current=self.step_names[index],
             next=self.step_names[index + 1] if 0 <= index + 1 < len(self.step_names) else None,
