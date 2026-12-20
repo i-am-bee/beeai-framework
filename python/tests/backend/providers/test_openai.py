@@ -202,6 +202,7 @@ class TestOpenAIChatModel:
         self, openai_http: FakeOpenAI, tool_choice: str, expected: object
     ) -> None:
         weather = _tool()
+        choice: Any = weather if tool_choice == "single" else tool_choice
 
         output = await OpenAIChatModel(
             "gpt-6-luna",
@@ -211,7 +212,7 @@ class TestOpenAIChatModel:
         ).run(
             [UserMessage("Hello")],
             tools=[weather],
-            tool_choice=weather if tool_choice == "single" else tool_choice,
+            tool_choice=choice,
         )
 
         body = openai_http.bodies[-1]
