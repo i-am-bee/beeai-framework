@@ -61,7 +61,7 @@ class FallbackChatModel(ChatModel):
         >>>
         >>> model = FallbackChatModel(
         ...     [
-        ...         ChatModel.from_name("openai:gpt-4o"),
+        ...         ChatModel.from_name("openai:gpt-6-luna"),
         ...         ChatModel.from_name("anthropic:claude-sonnet-5-5"),
         ...         ChatModel.from_name("ollama:granite4:micro"),
         ...     ]

@@ -30,7 +30,7 @@ Wraps a BeeAI `ChatModel` as a `DeepEvalBaseLLM`, enabling DeepEval metrics to c
 from beeai_framework.evaluation.adapters import DeepEvalLLM
 
 # Create from a model name string
-eval_llm = DeepEvalLLM.from_name("openai:gpt-4o")
+eval_llm = DeepEvalLLM.from_name("openai:gpt-6-luna")
 
 # Or wrap an existing ChatModel
 from beeai_framework.backend import ChatModel
@@ -46,7 +46,7 @@ Bridges Ragas directly to BeeAI's `ChatModel`. Handles both async and sync struc
 from beeai_framework.evaluation.adapters import InstructorRagasLLM
 
 # Create from a model name string
-eval_llm = InstructorRagasLLM.from_name("openai:gpt-4o")
+eval_llm = InstructorRagasLLM.from_name("openai:gpt-6-luna")
 
 # Or wrap an existing ChatModel
 from beeai_framework.backend import ChatModel
@@ -133,7 +133,7 @@ DeepEval experiments run as async Python scripts. Each dataset item becomes a te
 
 ```bash
 cd python/examples/evaluation
-EVAL_CHAT_MODEL_NAME=openai:gpt-4o python deepeval/experiment.py
+EVAL_CHAT_MODEL_NAME=openai:gpt-6-luna python deepeval/experiment.py
 ```
 
 #### Output files
@@ -152,7 +152,7 @@ Ragas experiments run as async Python scripts with metrics computed per dataset 
 ```bash
 cd python/examples/evaluation/ragas
 python dataset.py            # build the dataset (once; no module-load side effects)
-EVAL_CHAT_MODEL_NAME=openai:gpt-4o python experiment.py
+EVAL_CHAT_MODEL_NAME=openai:gpt-6-luna python experiment.py
 ```
 
 `dataset.py` exposes its work via `build_dataset()`; importing the module is a no-op, so it's safe to import the helper from other scripts.

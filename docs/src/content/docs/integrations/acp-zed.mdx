@@ -166,7 +166,7 @@ from beeai_framework.tools.code import ShellTool
 from beeai_framework.tools.filesystem import FileEditTool, FileReadTool, GlobTool, GrepTool
 
 agent = LiteAgent(
-    llm=ChatModel.from_name("openai:gpt-4o-mini"),
+    llm=ChatModel.from_name("openai:gpt-6-luna"),
     tools=[FileReadTool(), FileEditTool(), ShellTool(), GlobTool(), GrepTool()],
 )
 

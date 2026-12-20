@@ -6,7 +6,7 @@ import { FrameworkError } from "beeai-framework/errors";
 import { UnconstrainedMemory } from "beeai-framework/memory/unconstrainedMemory";
 import { createConsoleReader } from "../helpers/io.js";
 
-const llm = new OpenAIChatModel("gpt-4o");
+const llm = new OpenAIChatModel("gpt-6-luna");
 
 const elasticSearchTool = new ElasticSearchTool({
   connection: {

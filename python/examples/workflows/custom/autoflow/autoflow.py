@@ -201,7 +201,7 @@ class Autoflow:
 
 
 async def main() -> None:
-    model = ChatModel.from_name("openai:gpt-4.1-mini")
+    model = ChatModel.from_name("openai:gpt-6-luna")
     workflow = Autoflow(model=model, memory=UnconstrainedMemory(), allow_immediate_step_reuse=True)
 
     @workflow.add_step()

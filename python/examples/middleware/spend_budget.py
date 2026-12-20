@@ -141,7 +141,7 @@ async def main() -> None:
     budget = Budget(0.05, name="team")
     middleware = SpendBudgetMiddleware(budget, reserve_usd=0.01, run_usd=0.02)
     agent = RequirementAgent(
-        llm=ChatModel.from_name("openai:gpt-4.1-mini"),
+        llm=ChatModel.from_name("openai:gpt-6-luna"),
         role="Assistant",
         instructions="Answer in one sentence.",
         middlewares=[middleware],
