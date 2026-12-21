@@ -1,4 +1,4 @@
-# Copyright 2025 © BeeAI a Series of LF Projects, LLC
+# Copyright 2026 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
 import json
@@ -11,8 +11,7 @@ import pytest_asyncio
 
 from beeai_framework.adapters.litellm.chat import litellm
 from beeai_framework.adapters.openai import OpenAIChatModel
-from beeai_framework.backend import ChatModelParameters, UserMessage
-from beeai_framework.backend.types import ChatModelInput
+from beeai_framework.backend import UserMessage
 from beeai_framework.tools import tool
 
 GATEWAY_URL = "https://gateway.example.com/v1"
@@ -25,10 +24,6 @@ def _tool() -> Any:
         return "sunny"
 
     return get_weather
-
-
-def _request(model: OpenAIChatModel, **kwargs: Any) -> dict[str, Any]:
-    return model._transform_input(ChatModelInput(messages=[UserMessage("Hello")], **kwargs))
 
 
 class FakeOpenAI:
@@ -146,49 +141,6 @@ class TestOpenAIChatModel:
         assert OpenAIChatModel(api_key="test").model_id == "custom-model"
 
     @pytest.mark.unit
-    def test_tools_disable_reasoning_on_custom_base_url(self) -> None:
-        params = _request(OpenAIChatModel("gpt-6-luna", api_key="test", base_url=GATEWAY_URL), tools=[_tool()])
-
-        assert params["reasoning_effort"] == "none"
-
-    @pytest.mark.unit
-    def test_request_without_tools_does_not_set_reasoning_effort(self) -> None:
-        params = _request(OpenAIChatModel("gpt-6-luna", api_key="test", base_url=GATEWAY_URL))
-
-        assert "reasoning_effort" not in params
-
-    @pytest.mark.unit
-    def test_explicit_reasoning_effort_from_settings_wins(self) -> None:
-        model = OpenAIChatModel(
-            "gpt-6-luna", api_key="test", base_url=GATEWAY_URL, settings={"reasoning_effort": "high"}
-        )
-
-        assert _request(model, tools=[_tool()])["reasoning_effort"] == "high"
-
-    @pytest.mark.unit
-    def test_explicit_reasoning_effort_from_parameters_wins(self) -> None:
-        model = OpenAIChatModel(
-            "gpt-6-luna",
-            api_key="test",
-            base_url=GATEWAY_URL,
-            parameters=ChatModelParameters(reasoning_effort="low"),
-        )
-
-        assert _request(model, tools=[_tool()])["reasoning_effort"] == "low"
-
-    @pytest.mark.unit
-    def test_explicit_reasoning_effort_from_run_input_wins(self) -> None:
-        model = OpenAIChatModel("gpt-6-luna", api_key="test", base_url=GATEWAY_URL)
-
-        assert _request(model, tools=[_tool()], reasoning_effort="medium")["reasoning_effort"] == "medium"
-
-    @pytest.mark.unit
-    def test_other_model_with_tools_does_not_set_reasoning_effort(self) -> None:
-        params = _request(OpenAIChatModel("custom-model", api_key="test", base_url=GATEWAY_URL), tools=[_tool()])
-
-        assert "reasoning_effort" not in params
-
-    @pytest.mark.unit
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("tool_choice", "expected"),
@@ -218,7 +170,6 @@ class TestOpenAIChatModel:
         body = openai_http.bodies[-1]
         assert body["tools"]
         assert body["tool_choice"] == expected
-        assert body["reasoning_effort"] == "none"
         assert output.cost.total_cost_usd > 0
 
     @pytest.mark.unit
@@ -230,18 +181,6 @@ class TestOpenAIChatModel:
         assert "reasoning_effort" not in body
         assert "temperature" not in body
         assert "stop" not in body
-
-    @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_explicit_sampling_with_tools_reaches_http_body(self, openai_http: FakeOpenAI) -> None:
-        await OpenAIChatModel("gpt-6-luna", api_key="test", base_url=GATEWAY_URL).run(
-            [UserMessage("Hello")], tools=[_tool()], temperature=0.3, top_p=0.8
-        )
-
-        body = openai_http.bodies[-1]
-        assert body["reasoning_effort"] == "none"
-        assert body["temperature"] == 0.3
-        assert body["top_p"] == 0.8
 
     @pytest.mark.unit
     @pytest.mark.asyncio

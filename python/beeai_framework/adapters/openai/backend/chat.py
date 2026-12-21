@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 import contextlib
 import os
-from typing import Any
 
 from typing_extensions import Unpack
 
@@ -10,7 +9,6 @@ from beeai_framework.adapters.litellm import utils
 from beeai_framework.adapters.litellm.chat import LiteLLMChatModel, litellm
 from beeai_framework.backend.chat import ChatModelKwargs
 from beeai_framework.backend.constants import ProviderName
-from beeai_framework.backend.types import ChatModelInput
 from beeai_framework.logger import Logger
 
 logger = Logger(__name__)
@@ -98,16 +96,3 @@ class OpenAIChatModel(LiteLLMChatModel):
         )
         if kwargs.get("supports_top_level_unions") is None:
             self.supports_top_level_unions = False
-
-    def _transform_input(self, input: ChatModelInput) -> dict[str, Any]:
-        params = super()._transform_input(input)
-        if (
-            self.model_id == _GPT_6_LUNA
-            and self._settings.get("base_url")
-            and params.get("tools")
-            and "reasoning_effort" not in params
-        ):
-            # Chat Completions supports tools for gpt-6-luna only with reasoning disabled. On OpenAI's own endpoint
-            # LiteLLM sends such requests to the Responses API instead; with a custom base URL it does not.
-            params["reasoning_effort"] = "none"
-        return params

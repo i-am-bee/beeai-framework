@@ -1,5 +1,5 @@
 /**
- * Copyright 2025 © BeeAI a Series of LF Projects, LLC
+ * Copyright 2026 © BeeAI a Series of LF Projects, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -20,15 +20,10 @@ interface OpenAIOptions {
   providerOptions?: { openai?: { reasoningEffort?: string } };
 }
 
-interface ModelWithLogger {
-  logger: { warn: (message: string) => void };
-}
-
 async function sentBody(
   modelId?: string,
   parameters: ChatModelParameters & OpenAIOptions = {},
   input: Partial<ChatModelInput> & OpenAIOptions = {},
-  onModel?: (model: OpenAIChatModel) => void,
 ) {
   let body: Record<string, any> = {};
   const model = new OpenAIChatModel(modelId, parameters, {
@@ -47,7 +42,6 @@ async function sentBody(
       });
     },
   });
-  onModel?.(model);
   await model.create({ messages: [new UserMessage("Hello")], ...input });
   return body;
 }
@@ -67,10 +61,11 @@ describe("OpenAIChatModel", () => {
     expect(new OpenAIChatModel(undefined, {}, { apiKey: "test" }).modelId).toBe("custom-model");
   });
 
-  it("disables reasoning for gpt-6-luna requests with tools", async () => {
+  it("leaves tool reasoning unchanged for gpt-6-luna", async () => {
     const body = await sentBody("gpt-6-luna", { maxTokens: 64 }, { tools: [weather] });
 
-    expect(body.reasoning_effort).toBe("none");
+    expect(body).not.toHaveProperty("reasoning_effort");
+    expect(body.tools).toHaveLength(1);
     expect(body.max_completion_tokens).toBe(64);
   });
 
@@ -101,12 +96,6 @@ describe("OpenAIChatModel", () => {
     expect(body.reasoning_effort).toBe("low");
   });
 
-  it("does not set reasoning effort for another model with tools", async () => {
-    expect(await sentBody("custom-model", {}, { tools: [weather] })).not.toHaveProperty(
-      "reasoning_effort",
-    );
-  });
-
   it.each([
     ["without tools", {}],
     ["with tools", { tools: [weather] }],
@@ -119,27 +108,13 @@ describe("OpenAIChatModel", () => {
   it.each([
     ["without tools", {}],
     ["with tools", { tools: [weather] }],
-  ])("omits stop sequences from the body %s", async (_name, input) => {
-    let warning: ReturnType<typeof vi.spyOn> | undefined;
+  ])("leaves stop sequences to the AI SDK %s", async (_name, input) => {
     const body = await sentBody(
       "gpt-6-luna",
       { stopSequences: ["parameter stop"] },
       { ...input, stopSequences: ["input stop"] },
-      (model) => {
-        warning = vi.spyOn((model as unknown as ModelWithLogger).logger, "warn");
-      },
     );
 
-    expect(body).not.toHaveProperty("stop");
-    expect(warning).toHaveBeenCalledOnce();
-  });
-
-  it("does not warn when stop sequences were not set", async () => {
-    let warning: ReturnType<typeof vi.spyOn> | undefined;
-    await sentBody("gpt-6-luna", {}, {}, (model) => {
-      warning = vi.spyOn((model as unknown as ModelWithLogger).logger, "warn");
-    });
-
-    expect(warning).not.toHaveBeenCalled();
+    expect(body.stop).toEqual(["input stop"]);
   });
 });
