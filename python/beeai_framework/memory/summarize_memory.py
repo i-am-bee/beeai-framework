@@ -33,6 +33,7 @@ class SummarizeMemory(BaseMemory):
     def __init__(self, model: ChatModel) -> None:
         self._messages: list[AnyMessage] = []
         self._model = model
+        self._generation = 0
 
     @property
     def messages(self) -> list[AnyMessage]:
@@ -40,10 +41,7 @@ class SummarizeMemory(BaseMemory):
 
     async def add(self, message: AnyMessage, index: int | None = None) -> None:
         """Add a message and trigger summarization if needed."""
-        messages_to_summarize = [*self._messages, message]
-        summary = await self._summarize_messages(messages_to_summarize)
-
-        self._messages = [SystemMessage(summary)]
+        await self.add_many([message])
 
     async def add_many(self, messages: Iterable[AnyMessage], start: int | None = None) -> None:
         """Add multiple messages and summarize."""
@@ -51,10 +49,17 @@ class SummarizeMemory(BaseMemory):
         if not new_messages:
             return
 
-        messages_to_summarize = self._messages + new_messages
-        summary = await self._summarize_messages(messages_to_summarize)
-
-        self._messages = [SystemMessage(summary)]
+        generation = self._generation
+        while True:
+            previous = self._messages
+            summary = await self._summarize_messages(previous + new_messages)
+            # reset() drops pending writes, even if the memory was already empty.
+            if generation != self._generation:
+                return
+            if previous is self._messages:
+                self._messages = [SystemMessage(summary)]
+                return
+            # Another write or a deletion replaced the history. Retry with the current one.
 
     async def _summarize_messages(self, messages: list[AnyMessage]) -> str:
         """Summarize a list of messages using the LLM."""
@@ -78,15 +83,19 @@ Summary:""".format("\n".join([_format_message(msg) for msg in messages]))
 
     async def delete(self, message: AnyMessage) -> bool:
         """Delete a message from memory."""
+        remaining = self._messages.copy()
         try:
-            self._messages.remove(message)
-            return True
+            remaining.remove(message)
         except ValueError:
             return False
+        # Replace the list so that pending writes notice and summarize without the deleted message.
+        self._messages = remaining
+        return True
 
     def reset(self) -> None:
         """Clear all messages from memory."""
         self._messages.clear()
+        self._generation += 1
 
     async def clone(self) -> "SummarizeMemory":
         cloned = SummarizeMemory(await self._model.clone())
