@@ -20,6 +20,35 @@ function createSummarizer() {
 }
 
 describe("Summarize Memory", () => {
+  it("keeps both messages when add calls overlap", async () => {
+    const started = new Task<void>();
+    const release = new Task<void>();
+    const prompts: string[] = [];
+    const llm = {
+      create: vi.fn(async ({ messages }: { messages: Message[] }) => {
+        const prompt = messages.map((msg) => msg.text).join("\n");
+        prompts.push(prompt);
+        if (prompt.includes("user: slow") && !prompt.includes("user: fast")) {
+          started.resolve();
+          await release;
+        }
+        return { getTextContent: () => prompt };
+      }),
+    } as unknown as ChatModel;
+    const memory = new SummarizeMemory({ llm });
+
+    const slow = memory.add(new UserMessage("slow"));
+    const fast = memory.add(new UserMessage("fast"));
+    await started;
+    await fast;
+    release.resolve();
+    await Promise.all([slow, fast]);
+
+    expect(memory.messages[0].text).toContain("user: slow");
+    expect(memory.messages[0].text).toContain("user: fast");
+    expect(prompts).toHaveLength(3);
+  });
+
   it("discards a pending write even when reset leaves the summary unchanged", async () => {
     const { llm, prompts } = createSummarizer();
     const memory = new SummarizeMemory({ llm });
