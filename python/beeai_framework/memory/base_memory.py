@@ -50,7 +50,7 @@ class BaseMemory(ABC):
         """Remove and insert messages at a specific position."""
         total = len(self.messages)
         start = max(total + start, 0) if start < 0 else start
-        delete_count = min(delete_count, total - start)
+        delete_count = max(0, min(delete_count, total - start))
 
         deleted_items = self.messages[start : start + delete_count]
         await self.delete_many(deleted_items)
