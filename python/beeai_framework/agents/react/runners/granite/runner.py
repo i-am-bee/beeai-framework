@@ -55,7 +55,7 @@ class GraniteRunner(DefaultRunner):
                 await memory.add(
                     ToolMessage(
                         content=tool_result,
-                        meta={"success": data.meta.success or True},
+                        meta={"success": data.meta.success},
                     )
                 )
 
