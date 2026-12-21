@@ -45,6 +45,8 @@ Current summary:
 });
 
 export class SummarizeMemory extends BaseMemory {
+  // Pending writes belong to this instance, never to a saved snapshot.
+  private generation = Symbol();
   protected summary = "";
   protected template;
   protected llm;
@@ -74,6 +76,7 @@ export class SummarizeMemory extends BaseMemory {
   }
 
   async add(message: Message, _index?: number) {
+    const generation = this.generation;
     const response = await this.llm.create({
       messages: [
         new SystemMessage(
@@ -88,10 +91,31 @@ New summary:
 `),
       ],
     });
-    this.summary = response.getTextContent();
+    if (generation === this.generation) {
+      this.summary = response.getTextContent();
+    }
+  }
+
+  override async addMany(messages: Iterable<Message> | AsyncIterable<Message>, start?: number) {
+    const generation = this.generation;
+    let index = start;
+    for await (const message of messages) {
+      // Both fetching the next message and summarizing it can outlive a reset.
+      if (generation !== this.generation) {
+        return;
+      }
+      await this.add(message, index);
+      if (generation !== this.generation) {
+        return;
+      }
+      if (index !== undefined) {
+        index++;
+      }
+    }
   }
 
   reset() {
+    this.generation = Symbol();
     this.summary = "";
   }
 
@@ -105,5 +129,6 @@ New summary:
 
   loadSnapshot(state: ReturnType<typeof this.createSnapshot>) {
     Object.assign(this, state);
+    this.generation = Symbol();
   }
 }
