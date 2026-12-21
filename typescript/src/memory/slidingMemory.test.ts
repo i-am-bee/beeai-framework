@@ -56,6 +56,15 @@ describe("Sliding Memory", () => {
     expect(Array.from(instance).map((msg) => msg.text)).toStrictEqual(["3", "4", "5", "6"]);
   });
 
+  it("Keeps the handlers of a clone separate", async () => {
+    const original = new SlidingMemory({ size: 2 });
+    const clone = await original.clone();
+    clone.config.handlers.removalSelector = (messages) => [messages.at(-1)!];
+
+    await original.addMany(["A", "B", "C"].map((text) => new UserMessage(text)));
+    expect(original.messages.map((msg) => msg.text)).toEqual(["B", "C"]);
+  });
+
   it("Serializes", async () => {
     const instance = new SlidingMemory({
       size: 5,
