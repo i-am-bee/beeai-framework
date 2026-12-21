@@ -17,8 +17,8 @@ Closes: #
 ### Checklist
 
 #### General
-- [ ] I have read the appropriate contributor guide: [Python](https://github.com/i-am-bee/beeai-framework/blob/main/CONTRIBUTING.md)
-/ [TypeScript](https://github.com/i-am-bee/beeai-framework/blob/main/CONTRIBUTING.md)
+- [ ] I have read the appropriate contributor guide: [Python](https://github.com/i-am-bee/beeai-framework/blob/main/python/CONTRIBUTING.md)
+/ [TypeScript](https://github.com/i-am-bee/beeai-framework/blob/main/typescript/CONTRIBUTING.md)
 - [ ] I have signed off on my commit: [Python instructions](https://github.com/i-am-bee/beeai-framework/blob/main/python/CONTRIBUTING.md#developer-certificate-of-origin-dco) / [TypeScript instructions](https://github.com/i-am-bee/beeai-framework/blob/main/typescript/CONTRIBUTING.md#developer-certificate-of-origin-dco)
 - [ ] Commit messages and PR title follow [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summary)
 - [ ] Appropriate label(s) added to PR: `Python` for Python changes, `TypeScript` for TypeScript changes
