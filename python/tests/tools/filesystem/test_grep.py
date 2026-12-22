@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from beeai_framework.tools import ToolError, ToolRunOptions
+from beeai_framework.tools import ToolError, ToolInputValidationError, ToolRunOptions
 from beeai_framework.tools.filesystem import GrepTool, grep_tool
 
 
@@ -377,3 +377,13 @@ async def test_stdlib_glob_matches_ripgrep(
     monkeypatch.setattr(grep_mod.shutil, "which", lambda _name: None)
     result = await tool.run({"pattern": "needle", "root": str(nested_tree), "glob": glob})
     assert _relative_paths(result.to_json_safe(), nested_tree) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", [{"max_results": 0}, {"max_results": -1}, {"context_lines": -1}])
+async def test_non_positive_counts_are_rejected(tool: GrepTool, fs_tree: Path, arguments: dict[str, int]) -> None:
+    # max_results below 1 used to return no matches with truncated=True, and a
+    # negative context_lines was passed through to ripgrep as -A/-B.
+    with pytest.raises(ToolInputValidationError):
+        await tool.run({"pattern": "needle", "root": str(fs_tree), **arguments})

@@ -230,3 +230,15 @@ async def test_edit_overwrite_keeps_line_endings(tmp_path: Path, newline: str) -
     await FileEditTool().run({"path": str(target), "mode": "overwrite", "content": "uno\ndos\n"})
 
     assert target.read_bytes() == newline.join(["uno", "dos", ""]).encode()
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments", [{"line": 0}, {"line": -1}, {"limit": 0}, {"limit": -1}])
+async def test_read_rejects_non_positive_line_and_limit(tmp_path: Path, arguments: dict[str, int]) -> None:
+    # `line` is 1-based and `limit` caps the lines returned; zero or negative
+    # values used to slice from the end of the file instead of failing.
+    target = tmp_path / "a.txt"
+    target.write_text("a\nb\nc\n")
+    with pytest.raises(ToolInputValidationError):
+        await FileReadTool().run({"path": str(target), **arguments})
