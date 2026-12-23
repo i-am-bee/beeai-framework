@@ -47,6 +47,7 @@ Current summary:
 export class SummarizeMemory extends BaseMemory {
   // Pending writes belong to this instance, never to a saved snapshot.
   private generation = Symbol();
+  private revision = 0;
   protected summary = "";
   protected template;
   protected llm;
@@ -77,22 +78,32 @@ export class SummarizeMemory extends BaseMemory {
 
   async add(message: Message, _index?: number) {
     const generation = this.generation;
-    const response = await this.llm.create({
-      messages: [
-        new SystemMessage(
-          this.template.render({
-            summary: this.summary,
-          }),
-        ),
-        new AssistantMessage(`New lines of conversation:
+    while (generation === this.generation) {
+      const revision = this.revision;
+      const response = await this.llm.create({
+        messages: [
+          new SystemMessage(
+            this.template.render({
+              summary: this.summary,
+            }),
+          ),
+          new AssistantMessage(`New lines of conversation:
 ${formatMessage(message)}
 
 New summary:
 `),
-      ],
-    });
-    if (generation === this.generation) {
+        ],
+      });
+      if (generation !== this.generation) {
+        return;
+      }
+      if (revision !== this.revision) {
+        // Another write finished while the model was running. Retry on its summary.
+        continue;
+      }
       this.summary = response.getTextContent();
+      this.revision++;
+      return;
     }
   }
 
