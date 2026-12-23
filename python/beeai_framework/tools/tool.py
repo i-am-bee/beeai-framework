@@ -224,6 +224,10 @@ def get_input_schema(
     excluded = exclude or set()
 
     args, _, varkw, defaults, kwonlyargs, kwonlydefaults, annotations = inspect.getfullargspec(tool_function)
+    # With `from __future__ import annotations` (PEP 563) the annotations are strings. Pydantic would resolve them
+    # in this module instead of the function's, so names such as `Literal` or the user's own models stay undefined.
+    with contextlib.suppress(Exception):
+        annotations = typing.get_type_hints(tool_function, include_extras=True)
     defaults = defaults or []
     args = args or []
 
