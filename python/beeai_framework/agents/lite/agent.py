@@ -150,8 +150,7 @@ class LiteAgent(BaseAgent):
         if not final_answer_emitted:
             await ctx.emitter.emit("final_answer", final_response)
 
-        self.memory.reset()
-        await self.memory.add_many(run_memory.messages)
+        await self.memory.replace(run_memory.messages)
 
         return AgentOutput(output=run_memory.messages, output_structured=None)
 

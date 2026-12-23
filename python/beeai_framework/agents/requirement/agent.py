@@ -200,8 +200,7 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             runner.destroy()
 
         if self._save_intermediate_steps:
-            self.memory.reset()
-            await self.memory.add_many(final_state.memory.messages)
+            await self.memory.replace(final_state.memory.messages)
         else:
             await self.memory.add_many(new_messages)
             await self.memory.add_many(extract_last_tool_exchange(final_state.memory))
