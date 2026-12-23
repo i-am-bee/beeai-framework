@@ -8,8 +8,9 @@ import pytest
 from beeai_framework.agents.requirement import RequirementAgent
 from beeai_framework.agents.requirement.requirements.conditional import ConditionalRequirement
 from beeai_framework.backend import AnyMessage, AssistantMessage, MessageToolCallContent, ToolMessage
-from beeai_framework.tools import ToolError, tool
-from tests.agents._scripted import ScriptedChatModel
+from beeai_framework.tools import Tool, ToolError, tool
+from beeai_framework.tools.think import ThinkTool
+from tests.agents._scripted import ScriptedChatModel, tool_call_message
 
 written: list[str] = []
 
@@ -84,3 +85,27 @@ async def test_a_failed_call_does_not_use_up_the_limit() -> None:
     await _run(["bad1", "a2", "a3"], max_invocations=1)
 
     assert written == ["a2"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_a_tool_forced_after_a_call_does_not_refuse_the_rest_of_the_message() -> None:
+    written.clear()
+    llm = ScriptedChatModel(
+        [
+            [tool_call_message("think", {"thoughts": "Write both.", "next_step": ["write_note"]})],
+            _calls("a1", "a2"),
+            [tool_call_message("think", {"thoughts": "Done.", "next_step": ["answer"]}, call_id="call_think")],
+            _answer(),
+        ]
+    )
+    llm.allow_parallel_tool_calls = True
+    agent = RequirementAgent(
+        llm=llm,
+        tools=[ThinkTool(), write_note],
+        requirements=[ConditionalRequirement(ThinkTool, force_at_step=1, force_after=Tool, consecutive_allowed=False)],
+    )
+
+    await agent.run("Write the notes.")
+
+    assert written == ["a1", "a2"]

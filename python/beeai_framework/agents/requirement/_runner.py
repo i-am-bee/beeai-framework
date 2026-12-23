@@ -258,7 +258,10 @@ class RequirementAgentRunner:
         allowed_tools = request.allowed_tools
         for index, tool_call in enumerate(tool_calls):
             if index > 0:
-                still_allowed = (await self._create_request()).allowed_tools
+                # A tool forced by the calls so far (e.g. `force_after`) applies to the next step, not here.
+                still_allowed = (
+                    await self._reasoner.create_request(self._state, force_tool_call=False, apply_forced=False)
+                ).allowed_tools
                 allowed_tools = [tool for tool in request.allowed_tools if tool in still_allowed]
             tool_results.extend(await self._invoke_tool_calls(allowed_tools, [tool_call]))
         return tool_results
