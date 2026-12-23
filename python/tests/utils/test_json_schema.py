@@ -766,3 +766,54 @@ def test_boolean_subschemas_accept_any_value() -> None:
     data = {"key": "k", "value": {"a": [1, 2]}, "tags": ["x", 3]}
     assert model.model_validate(data).model_dump() == data
     assert model.model_fields["value"].annotation is Any
+
+
+@pytest.mark.unit
+def test_numeric_and_length_constraints_are_enforced() -> None:
+    # Zod emits exclusiveMinimum for z.number().positive() and minLength /
+    # minItems for length checks; MCP tool arguments must not slip past them.
+    model = JSONSchemaModel.create(
+        "constrained_arguments",
+        {
+            "type": "object",
+            "properties": {
+                "count": {"type": "integer", "exclusiveMinimum": 0},
+                "name": {"type": "string", "minLength": 3, "maxLength": 5},
+                "ratio": {"type": "number", "exclusiveMaximum": 1, "multipleOf": 0.25},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "integer", "minimum": 1},
+                    "minItems": 1,
+                    "maxItems": 2,
+                },
+                "union": {"type": ["string", "integer"], "minLength": 3, "exclusiveMinimum": 0},
+                "choice": {
+                    "anyOf": [
+                        {"type": "string", "maxLength": 2},
+                        {"type": "integer", "exclusiveMinimum": 10},
+                    ]
+                },
+            },
+            "required": ["count", "name", "ratio", "tags", "union", "choice"],
+        },
+    )
+    valid = {"count": 1, "name": "abc", "ratio": 0.5, "tags": [1], "union": "abc", "choice": "ab"}
+    assert model(**valid).model_dump() == valid
+    assert model(**{**valid, "union": 1, "choice": 11}).model_dump() == {**valid, "union": 1, "choice": 11}
+
+    for key, value in [
+        ("count", 0),
+        ("name", "ab"),
+        ("name", "abcdef"),
+        ("ratio", 1),
+        ("ratio", 0.3),
+        ("tags", []),
+        ("tags", [1, 2, 3]),
+        ("tags", [0]),
+        ("union", "ab"),
+        ("union", 0),
+        ("choice", "abc"),
+        ("choice", 10),
+    ]:
+        with pytest.raises(ValidationError):
+            model(**{**valid, key: value})
