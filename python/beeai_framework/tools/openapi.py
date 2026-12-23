@@ -398,7 +398,9 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
         new_params = urlencode(search_params, doseq=True)
         url = urlunparse(parsed_url._replace(query=new_params))
 
-        body = input_dict.get("body")
+        # Leave out the optional body fields the model did not set. Dumped as null, they would be sent as
+        # `"field": null`, which a PATCH (JSON Merge Patch) reads as "clear this field". Explicit nulls are kept.
+        body = tool_input.model_dump(exclude_unset=True).get("body")
         # The input schema prefers an application/json request body, so send it as JSON, not form-encoded.
         path_spec = self.open_api_schema.get("paths", {}).get(raw_path, {})
         request_body = self._request_body(path_spec.get(method) or path_spec.get(method.lower()) or {})
