@@ -251,6 +251,8 @@ def get_input_schema(
         **params,
         **keyword_only_params,
         __config__=ConfigDict(extra="allow" if varkw else "ignore", arbitrary_types_allowed=True),
+        # String annotations (`from __future__ import annotations`) resolve in the function's module, not this one.
+        __module__=getattr(tool_function, "__module__", None),
     )
 
     return input_model
