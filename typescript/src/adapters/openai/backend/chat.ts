@@ -27,7 +27,7 @@ function rejectsToolsWithReasoning(modelId: string): boolean {
 
 export class OpenAIChatModel extends VercelChatModel {
   constructor(
-    modelId: OpenAIChatModelId = getEnv("OPENAI_CHAT_MODEL", "gpt-4o"),
+    modelId: OpenAIChatModelId = getEnv("OPENAI_CHAT_MODEL", "gpt-6-luna"),
     parameters: ChatModelParameters = {},
     client?: OpenAIClient | OpenAIClientSettings,
   ) {

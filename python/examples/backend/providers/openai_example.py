@@ -23,35 +23,35 @@ from beeai_framework.utils import AbortSignal
 
 
 async def openai_from_name() -> None:
-    llm = ChatModel.from_name("openai:gpt-4.1-mini")
+    llm = ChatModel.from_name("openai:gpt-6-luna")
     user_message = UserMessage("what states are part of New England?")
     response = await llm.run([user_message])
     print(response.get_text_content())
 
 
 async def openai_granite_from_name() -> None:
-    llm = ChatModel.from_name("openai:gpt-4.1-mini")
+    llm = ChatModel.from_name("openai:gpt-6-luna")
     user_message = UserMessage("what states are part of New England?")
     response = await llm.run([user_message])
     print(response.get_text_content())
 
 
 async def openai_sync() -> None:
-    llm = OpenAIChatModel("gpt-4.1-mini")
+    llm = OpenAIChatModel("gpt-6-luna")
     user_message = UserMessage("what is the capital of Massachusetts?")
     response = await llm.run([user_message])
     print(response.get_text_content())
 
 
 async def openai_stream() -> None:
-    llm = OpenAIChatModel("gpt-4.1-mini")
+    llm = OpenAIChatModel("gpt-6-luna")
     user_message = UserMessage("How many islands make up the country of Cape Verde?")
     response = await llm.run([user_message], stream=True)
     print(response.get_text_content())
 
 
 async def openai_stream_abort() -> None:
-    llm = OpenAIChatModel("gpt-4.1-mini")
+    llm = OpenAIChatModel("gpt-6-luna")
     user_message = UserMessage("What is the smallest of the Cape Verde islands?")
 
     try:
@@ -69,14 +69,14 @@ async def openai_structure() -> None:
     class TestSchema(BaseModel):
         answer: str = Field(description="your final answer")
 
-    llm = OpenAIChatModel("gpt-4.1-mini")
+    llm = OpenAIChatModel("gpt-6-luna")
     user_message = UserMessage("How many islands make up the country of Cape Verde?")
     response = await llm.run([user_message], response_format=TestSchema, stream=True)
     print(response.output_structured)
 
 
 async def openai_stream_parser() -> None:
-    llm = OpenAIChatModel("gpt-4.1-mini")
+    llm = OpenAIChatModel("gpt-6-luna")
 
     parser = LinePrefixParser(
         nodes={
@@ -96,7 +96,7 @@ async def openai_stream_parser() -> None:
 
 
 async def openai_tool_calling() -> None:
-    llm = ChatModel.from_name("openai:gpt-4.1-mini", ChatModelParameters(stream=True, temperature=0))
+    llm = ChatModel.from_name("openai:gpt-6-luna", ChatModelParameters(stream=True, temperature=0))
     user_message = UserMessage(f"What is the current weather in Boston? Current date is {datetime.datetime.today()}.")
     weather_tool = OpenMeteoTool()
     response = await llm.run([user_message], tools=[weather_tool])
@@ -125,7 +125,7 @@ async def openai_embedding() -> None:
 
 
 async def openai_cloning() -> None:
-    llm = OpenAIChatModel("gpt-4.1-mini")
+    llm = OpenAIChatModel("gpt-6-luna")
     await llm.clone()
 
     embedding_llm = OpenAIEmbeddingModel()
@@ -133,7 +133,7 @@ async def openai_cloning() -> None:
 
 
 async def openai_file_example() -> None:
-    llm = ChatModel.from_name("openai:gpt-4.1-mini")
+    llm = ChatModel.from_name("openai:gpt-6-luna")
     data_uri = "data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PC9UeXBlIC9DYXRhbG9nCi9QYWdlcyAyIDAgUgo+PgplbmRvYmoKMiAwIG9iago8PC9UeXBlIC9QYWdlcwovS2lkcyBbMyAwIFJdCi9Db3VudCAxCj4+CmVuZG9iagozIDAgb2JqCjw8L1R5cGUgL1BhZ2UKL1BhcmVudCAyIDAgUgovTWVkaWFCb3ggWzAgMCA1OTUgODQyXQovQ29udGVudHMgNSAwIFIKL1Jlc291cmNlcyA8PC9Qcm9jU2V0IFsvUERGIC9UZXh0XQovRm9udCA8PC9GMSA0IDAgUj4+Cj4+Cj4+CmVuZG9iago0IDAgb2JqCjw8L1R5cGUgL0ZvbnQKL1N1YnR5cGUgL1R5cGUxCi9OYW1lIC9GMQovQmFzZUZvbnQgL0hlbHZldGljYQovRW5jb2RpbmcgL01hY1JvbWFuRW5jb2RpbmcKPj4KZW5kb2JqCjUgMCBvYmoKPDwvTGVuZ3RoIDUzCj4+CnN0cmVhbQpCVAovRjEgMjAgVGYKMjIwIDQwMCBUZAooRHVtbXkgUERGKSBUagpFVAplbmRzdHJlYW0KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZgowMDAwMDAwMDA5IDAwMDAwIG4KMDAwMDAwMDA2MyAwMDAwMCBuCjAwMDAwMDAxMjQgMDAwMDAgbgowMDAwMDAwMjc3IDAwMDAwIG4KMDAwMDAwMDM5MiAwMDAwMCBuCnRyYWlsZXIKPDwvU2l6ZSA2Ci9Sb290IDEgMCBSCj4+CnN0YXJ0eHJlZgo0OTUKJSVFT0YK"
 
     file_message = UserMessage.from_file(file_data=data_uri, format="text")

@@ -24,7 +24,7 @@ export function hasChatLLMCredentials(): boolean {
 
 export function createChatLLM(): ChatModel {
   if (process.env.OPENAI_API_KEY) {
-    return new OpenAIChatModel("gpt-4o");
+    return new OpenAIChatModel("gpt-6-luna");
   } else if (process.env.AZURE_OPENAI_API_KEY) {
     return new AzureOpenAIChatModel("gpt-4o");
   } else if (process.env.WATSONX_API_KEY && process.env.WATSONX_PROJECT_ID) {
