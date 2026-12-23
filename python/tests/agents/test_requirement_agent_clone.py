@@ -92,3 +92,29 @@ async def test_cloned_agent_asks_permission_for_a_tool_instance() -> None:
 
     assert result.last_message.text == "done"
     assert asked == ["weather_tool"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cloned_requirements_can_run() -> None:
+    asked: list[str] = []
+
+    def handler(tool: AnyTool, _: dict[str, Any]) -> bool:
+        asked.append(tool.name)
+        return True
+
+    requirements = [
+        await ConditionalRequirement(weather_tool, min_invocations=1, max_invocations=1).clone(),
+        await AskPermissionRequirement(weather_tool, handler=handler).clone(),
+    ]
+    model = ScriptedChatModel(
+        [[tool_call_message("weather_tool", {"city": "Prague"})], [final_answer_message("done")]],
+        repeat_last=True,
+    )
+    agent = RequirementAgent(llm=model, tools=[weather_tool], requirements=requirements)
+
+    result = await agent.run("question")
+
+    assert result.last_message.text == "done"
+    assert [step.tool.name for step in result.state.steps if step.tool] == ["weather_tool", "final_answer"]
+    assert asked == ["weather_tool"]
