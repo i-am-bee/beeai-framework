@@ -680,3 +680,32 @@ async def test_explicit_null_body_fields_are_kept(monkeypatch: pytest.MonkeyPatc
     request = await _run_patch_task(monkeypatch, {"title": None, "done": False})
 
     assert json.loads(request.content) == {"title": None, "done": False}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_single_operation_schema_used_directly(monkeypatch: pytest.MonkeyPatch) -> None:
+    # With one operation the input schema has no "path"/"method", so the tool must route to that operation.
+    schema = _schema(
+        "https://example.invalid/api",
+        "/pets/{petId}",
+        {"parameters": [{"name": "petId", "in": "path", "required": True, "schema": {"type": "string"}}]},
+    )
+    requests: list[httpx.Request] = []
+
+    async def fake_send(self: httpx.AsyncClient, request: httpx.Request, **kwargs: object) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, text="{}")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_send)
+
+    tool = OpenAPITool(schema)
+    assert set(tool.input_schema.model_fields) == {"parameters"}
+    await tool.run({"parameters": {"petId": "7"}})
+
+    [request] = requests
+    assert request.method == "GET"
+    assert str(request.url) == "https://example.invalid/api/pets/7"
+
+    cloned = await tool.clone()
+    assert (cloned.path, cloned.method) == ("/pets/{petId}", "get")
