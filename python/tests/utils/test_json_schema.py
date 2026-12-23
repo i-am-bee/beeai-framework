@@ -246,6 +246,24 @@ def test_open_object_with_empty_additional_properties_schema() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("filters", [{"type": "object"}, {"type": "object", "properties": {}}])
+def test_nested_object_without_properties_accepts_any_keys(filters: dict[str, Any]) -> None:
+    # mcp-go's WithObject emits {"type": "object", "properties": {}} for an object parameter
+    schema = {
+        "type": "object",
+        "properties": {"query": {"type": "string"}, "filters": filters},
+        "required": ["query", "filters"],
+    }
+
+    model = JSONSchemaModel.create("test_nested_open_object", schema)
+    value = {"query": "bugs", "filters": {"state": "open", "labels": ["bug"]}}
+    assert model.model_validate(value).model_dump() == value
+
+    with pytest.raises(ValidationError):
+        model.model_validate({**value, "unknown": True})
+
+
+@pytest.mark.unit
 def test_json_schema_model(test_json_schema: dict[str, list[str] | str | Any]) -> None:
     model = JSONSchemaModel.create("test_json_schema", test_json_schema)
     assert model.model_json_schema()

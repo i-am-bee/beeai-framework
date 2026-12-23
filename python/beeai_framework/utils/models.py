@@ -208,7 +208,9 @@ class JSONSchemaModel(ABC, BaseModel):
                 else:
                     target_type = type_mapping.get(raw_type)  # type: ignore[arg-type]
 
-                    if target_type is dict and param.get("properties") is not None:
+                    # An object without properties and without "additionalProperties" accepts any keys
+                    # (e.g. mcp-go's WithObject emits {"type": "object", "properties": {}}), so keep it a dict.
+                    if target_type is dict and (param.get("properties") or "additionalProperties" in param):
                         target_type = cls.create(param_name, param)
                     elif target_type is list and param.get("items"):
                         tmp_name = f"{param_name}_tmp"
