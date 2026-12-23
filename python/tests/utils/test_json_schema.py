@@ -5,7 +5,7 @@ from types import NoneType
 from typing import Annotated, Any, Literal, get_args
 
 import pytest
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, create_model
 from pydantic._internal._model_construction import ModelMetaclass
 
 from beeai_framework.utils import JSONSchemaModel
@@ -452,6 +452,15 @@ def test_simplify_schema() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+def test_simplify_schema_drops_only_branches_that_match_nothing(keyword: str) -> None:
+    value = {keyword: [{}, False, {"not": {}}, {"type": "null"}]}
+    schema = {"type": "object", "properties": {"value": value}}
+    simplify_json_schema(schema)
+    assert schema["properties"] == {"value": {keyword: [{}, {"type": "null"}]}}
+
+
+@pytest.mark.unit
 def test_type_list_is_a_union_of_types() -> None:
     model = JSONSchemaModel.create(
         "type_list",
@@ -766,3 +775,21 @@ def test_boolean_subschemas_accept_any_value() -> None:
     data = {"key": "k", "value": {"a": [1, 2]}, "tags": ["x", 3]}
     assert model.model_validate(data).model_dump() == data
     assert model.model_fields["value"].annotation is Any
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["x", 1, {"a": [1]}, None])
+def test_nullable_any_property_accepts_any_value(value: Any) -> None:
+    # Pydantic, and so FastMCP, emits `{"anyOf": [{}, {"type": "null"}]}` for `Any | None`.
+    source = create_model("Args", required=(Any | None, ...), optional=(Any | None, None), items=(list[Any | None], []))
+    schema = source.model_json_schema()
+    model = JSONSchemaModel.create("set_value", schema)
+
+    data = {"required": value, "optional": value, "items": [value]}
+    assert model.model_validate(data).model_dump() == data
+    assert model.model_validate({"required": value}).model_dump(exclude_unset=True) == {"required": value}
+    with pytest.raises(ValidationError):
+        model.model_validate({})
+
+    # The model must not be told that the parameters only take null.
+    assert model.model_json_schema()["properties"] == schema["properties"]

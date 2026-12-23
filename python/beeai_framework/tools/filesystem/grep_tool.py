@@ -87,8 +87,8 @@ class GrepToolInput(BaseModel):
     root: str = Field(default=".", description="Directory to search from.")
     glob: str | None = Field(default=None, description="Optional glob filter (e.g. '*.py').")
     case_sensitive: bool = Field(default=True, description="Match case. Disable for case-insensitive search.")
-    max_results: int = Field(default=500, description="Cap total matches returned.")
-    context_lines: int = Field(default=0, description="Lines of context to include before and after each match.")
+    max_results: int = Field(default=500, ge=1, description="Cap total matches returned.")
+    context_lines: int = Field(default=0, ge=0, description="Lines of context to include before and after each match.")
 
 
 class GrepTool(Tool[GrepToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]]]):

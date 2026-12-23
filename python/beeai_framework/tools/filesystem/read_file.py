@@ -19,8 +19,8 @@ from beeai_framework.tools.types import ToolRunOptions
 
 class FileReadToolInput(BaseModel):
     path: str = Field(description="Absolute path to the file to read.")
-    line: int | None = Field(default=None, description="Optional 1-based line to start reading from.")
-    limit: int | None = Field(default=None, description="Optional maximum number of lines to read.")
+    line: int | None = Field(default=None, ge=1, description="Optional 1-based line to start reading from.")
+    limit: int | None = Field(default=None, ge=1, description="Optional maximum number of lines to read.")
 
 
 class FileReadTool(Tool[FileReadToolInput, ToolRunOptions, StringToolOutput]):

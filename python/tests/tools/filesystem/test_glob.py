@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from beeai_framework.tools.errors import ToolInputValidationError
 from beeai_framework.tools.filesystem import GlobTool
 
 
@@ -82,3 +83,13 @@ async def test_more_matches_than_the_cap_is_still_truncated(tool: GlobTool, fs_t
     data = result.to_json_safe()
     assert len(data["matches"]) == 2
     assert data["truncated"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [0, -1])
+async def test_non_positive_limit_is_rejected(tool: GlobTool, fs_tree: Path, limit: int) -> None:
+    # A cap below 1 used to return no matches with truncated=True, which reads
+    # as "matches exist but were cut off" rather than "the input was invalid".
+    with pytest.raises(ToolInputValidationError):
+        await tool.run({"pattern": "**/*.py", "root": str(fs_tree), "limit": limit})

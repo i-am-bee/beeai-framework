@@ -45,6 +45,9 @@ Current summary:
 });
 
 export class SummarizeMemory extends BaseMemory {
+  // Pending writes belong to this instance, never to a saved snapshot.
+  private generation = Symbol();
+  private revision = 0;
   protected summary = "";
   protected template;
   protected llm;
@@ -74,24 +77,56 @@ export class SummarizeMemory extends BaseMemory {
   }
 
   async add(message: Message, _index?: number) {
-    const response = await this.llm.create({
-      messages: [
-        new SystemMessage(
-          this.template.render({
-            summary: this.summary,
-          }),
-        ),
-        new AssistantMessage(`New lines of conversation:
+    const generation = this.generation;
+    while (generation === this.generation) {
+      const revision = this.revision;
+      const response = await this.llm.create({
+        messages: [
+          new SystemMessage(
+            this.template.render({
+              summary: this.summary,
+            }),
+          ),
+          new AssistantMessage(`New lines of conversation:
 ${formatMessage(message)}
 
 New summary:
 `),
-      ],
-    });
-    this.summary = response.getTextContent();
+        ],
+      });
+      if (generation !== this.generation) {
+        return;
+      }
+      if (revision !== this.revision) {
+        // Another write finished while the model was running. Retry on its summary.
+        continue;
+      }
+      this.summary = response.getTextContent();
+      this.revision++;
+      return;
+    }
+  }
+
+  override async addMany(messages: Iterable<Message> | AsyncIterable<Message>, start?: number) {
+    const generation = this.generation;
+    let index = start;
+    for await (const message of messages) {
+      // Both fetching the next message and summarizing it can outlive a reset.
+      if (generation !== this.generation) {
+        return;
+      }
+      await this.add(message, index);
+      if (generation !== this.generation) {
+        return;
+      }
+      if (index !== undefined) {
+        index++;
+      }
+    }
   }
 
   reset() {
+    this.generation = Symbol();
     this.summary = "";
   }
 
@@ -105,5 +140,6 @@ New summary:
 
   loadSnapshot(state: ReturnType<typeof this.createSnapshot>) {
     Object.assign(this, state);
+    this.generation = Symbol();
   }
 }

@@ -49,7 +49,7 @@ export abstract class BaseMemory<TState = unknown> extends Serializable<TState> 
     const total = this.messages.length;
 
     start = start < 0 ? Math.max(total + start, 0) : start;
-    deleteCount = Math.min(deleteCount, total - start);
+    deleteCount = Math.max(0, Math.min(deleteCount, total - start));
 
     const deletedItems = this.messages.slice(start, start + deleteCount);
     await this.deleteMany(deletedItems);

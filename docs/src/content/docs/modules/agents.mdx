@@ -1127,6 +1127,10 @@ Create a team of specialized agents that can collaborate:
 
 </CodeGroup>
 
+<Note>
+Requirements apply only to the agent they are attached to. A hand-off runs the target agent with its own tools and requirements, so restrictions on the calling agent (such as a tool it may not call at that step) don't carry over. To guard a tool, attach the requirement to the agent that holds it, for example an `AskPermissionRequirement` on the target agent.
+</Note>
+
 ## Workflows
 
 <Warning>

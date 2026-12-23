@@ -73,3 +73,21 @@ async def test_defaults_without_parameters() -> None:
     assert kwargs["max_new_tokens"] is None
     assert kwargs["do_sample"] is False
     assert kwargs["stopping_criteria"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_call", [True, False])
+@pytest.mark.parametrize("sampling", [{"top_p": 0.9}, {"top_k": 50}, {"n": 2}])
+async def test_default_temperature_is_not_sent_when_sampling(sampling: dict[str, Any], on_call: bool) -> None:
+    model, generate = _make_model(None if on_call else ChatModelParameters(**sampling))
+    kwargs = await _generate_kwargs(model, generate, **(sampling if on_call else {}))
+
+    assert kwargs["do_sample"] is True
+    assert "temperature" not in kwargs
+
+
+@pytest.mark.asyncio
+async def test_chosen_temperature_is_sent_when_sampling() -> None:
+    model, generate = _make_model(ChatModelParameters(temperature=0.7))
+    assert (await _generate_kwargs(model, generate, top_p=0.9))["temperature"] == 0.7
+    assert (await _generate_kwargs(model, generate, top_p=0.9, temperature=0.2))["temperature"] == 0.2

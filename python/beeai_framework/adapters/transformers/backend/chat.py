@@ -116,6 +116,11 @@ class TransformersChatModel(ChatModel):
         else:
             self._device_first_layer = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+    @classmethod
+    def get_default_parameters(cls) -> ChatModelParameters:
+        # Leaves `temperature` unset, so `_get_model_output` can tell the implicit 0 from a chosen one
+        return ChatModelParameters()
+
     @property
     def model_id(self) -> str:
         """The ID for Causal Language Model at https://huggingface.co/models."""
@@ -316,6 +321,9 @@ class TransformersChatModel(ChatModel):
             "do_sample": get_do_sample(params),
             "stopping_criteria": self._get_stopping_criteria(params.stop_sequences, prompt_tokens),
         }
+        if kwargs["do_sample"] and "temperature" not in params.model_fields_set:
+            # Sampling was turned on by `top_p`, `top_k` or `n`: Transformers raises for a temperature of 0
+            del kwargs["temperature"]
         if input.response_format:
             generator = outlines.Generator(
                 self._model_structured,

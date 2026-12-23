@@ -61,10 +61,10 @@ describe("OpenAIChatModel", () => {
     expect(new OpenAIChatModel(undefined, {}, { apiKey: "test" }).modelId).toBe("custom-model");
   });
 
-  it("leaves tool reasoning unchanged for gpt-6-luna", async () => {
+  it("turns reasoning off for tools on gpt-6-luna", async () => {
     const body = await sentBody("gpt-6-luna", { maxTokens: 64 }, { tools: [weather] });
 
-    expect(body).not.toHaveProperty("reasoning_effort");
+    expect(body.reasoning_effort).toBe("none");
     expect(body.tools).toHaveLength(1);
     expect(body.max_completion_tokens).toBe(64);
   });
@@ -116,5 +116,45 @@ describe("OpenAIChatModel", () => {
     );
 
     expect(body.stop).toEqual(["input stop"]);
+  });
+});
+
+const weatherTool = new DynamicTool({
+  name: "weather",
+  description: "Get the weather.",
+  inputSchema: { type: "object", properties: { city: { type: "string" } } },
+  handler: async () => new StringToolOutput("sunny"),
+});
+
+async function transform(modelId: string, input: Partial<ChatModelInput> = {}) {
+  const model = new OpenAIChatModel(modelId as any, {}, { apiKey: "test" });
+  return await (model as any).transformInput({ messages: [new UserMessage("Hi")], ...input });
+}
+
+describe("OpenAIChatModel reasoning with tools", () => {
+  it.each(["gpt-6-luna", "gpt-5.6-luna", "gpt-5.4"])(
+    "turns reasoning off for function tools on %s",
+    async (modelId) => {
+      const request = await transform(modelId, { tools: [weatherTool] });
+      expect(request.providerOptions?.openai?.reasoningEffort).toBe("none");
+    },
+  );
+
+  it("keeps a reasoning effort set by the caller", async () => {
+    const request = await transform("gpt-6-luna", {
+      tools: [weatherTool],
+      providerOptions: { openai: { reasoningEffort: "low" } },
+    } as any);
+    expect(request.providerOptions?.openai?.reasoningEffort).toBe("low");
+  });
+
+  it.each(["gpt-4o", "gpt-5.2", "gpt-5-chat-latest"])("leaves %s unchanged", async (modelId) => {
+    const request = await transform(modelId, { tools: [weatherTool] });
+    expect(request.providerOptions?.openai?.reasoningEffort).toBeUndefined();
+  });
+
+  it("leaves requests without tools unchanged", async () => {
+    const request = await transform("gpt-6-luna");
+    expect(request.providerOptions?.openai?.reasoningEffort).toBeUndefined();
   });
 });

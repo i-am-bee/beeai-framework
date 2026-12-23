@@ -143,7 +143,11 @@ export class SlidingMemory extends BaseMemory {
   }
 
   createSnapshot() {
-    return { config: shallowCopy(this.config), messages: shallowCopy(this.messages) };
+    return {
+      // Copy the handlers too, so changing a clone's removalSelector doesn't change the original.
+      config: { ...this.config, handlers: { ...this.config.handlers } },
+      messages: shallowCopy(this.messages),
+    };
   }
 
   loadSnapshot(state: ReturnType<typeof this.createSnapshot>) {

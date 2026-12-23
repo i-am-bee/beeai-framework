@@ -187,6 +187,43 @@ async def test_clone_is_independent() -> None:
     assert len(clone.messages) == 2
 
 
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("change_clone", [True, False])
+async def test_clone_has_independent_removal_selector(change_clone: bool) -> None:
+    memory = SlidingMemory(SlidingMemoryConfig(size=2))
+    first, second, incoming = (UserMessage(text) for text in ("first", "second", "incoming"))
+    await memory.add_many([first, second])
+    cloned = await memory.clone()
+
+    changed = cloned if change_clone else memory
+    unchanged = memory if change_clone else cloned
+    assert changed.config.handlers is not None
+    changed.config.handlers["removal_selector"] = lambda messages: [messages[-1]]
+
+    await memory.add(incoming)
+    await cloned.add(incoming)
+
+    assert changed.messages == [first, incoming]
+    assert unchanged.messages == [second, incoming]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("absent", [True, False])
+async def test_clone_preserves_optional_handler_config(absent: bool) -> None:
+    config = SlidingMemoryConfig(size=2, handlers=None if absent else {})
+    cloned = await config.clone()
+
+    assert cloned.size == 2
+    if absent:
+        assert cloned.handlers is None
+    else:
+        assert cloned.handlers is not None
+        cloned.handlers["removal_selector"] = lambda messages: [messages[-1]]
+        assert config.handlers == {}
+
+
 def _call(*ids: str) -> AssistantMessage:
     return AssistantMessage([MessageToolCallContent(id=i, tool_name="weather", args="{}") for i in ids])
 
