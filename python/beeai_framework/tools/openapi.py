@@ -81,6 +81,16 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
         self.headers = headers or {}
         self.path = path
         self.method = method
+        if path is None and method is None:
+            # With a single operation the input schema leaves out "path" and "method", so `_run` must know them.
+            operations = [
+                (operation_path, operation_method)
+                for operation_path, path_spec in self.open_api_schema.get("paths", {}).items()
+                for operation_method, method_spec in path_spec.items()
+                if _is_operation(operation_method, method_spec)
+            ]
+            if len(operations) == 1:
+                [(self.path, self.method)] = operations
 
         server_urls = [
             server.get("url") for server in self.open_api_schema.get("servers", []) if server.get("url") is not None
