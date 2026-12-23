@@ -242,6 +242,30 @@ class RequirementAgentRunner:
 
         return tool_results
 
+    async def _invoke_tool_calls_in_order(
+        self, request: RequirementAgentRequest, tool_calls: list[MessageToolCallContent]
+    ) -> list[ToolMessage]:
+        """Run the calls of one message one by one, so each call sees the steps of the calls before it.
+
+        Requirements such as ``max_invocations`` count finished steps, so calls that ran together would
+        all pass a limit meant for one of them. A later call may only use a tool that is still allowed
+        after the earlier calls and was allowed for this step.
+        """
+        if len(tool_calls) <= 1:
+            return await self._invoke_tool_calls(request.allowed_tools, tool_calls)
+
+        tool_results: list[ToolMessage] = []
+        allowed_tools = request.allowed_tools
+        for index, tool_call in enumerate(tool_calls):
+            if index > 0:
+                # A tool forced by the calls so far (e.g. `force_after`) applies to the next step, not here.
+                still_allowed = (
+                    await self._reasoner.create_request(self._state, force_tool_call=False, apply_forced=False)
+                ).allowed_tools
+                allowed_tools = [tool for tool in request.allowed_tools if tool in still_allowed]
+            tool_results.extend(await self._invoke_tool_calls(allowed_tools, [tool_call]))
+        return tool_results
+
     async def add_messages(self, messages: list[AnyMessage]) -> None:
         await self._state.memory.add_many(messages)
 
@@ -323,7 +347,7 @@ class RequirementAgentRunner:
                 )
                 return await self._run(updated_request)
 
-        tool_results = await self._invoke_tool_calls(request.allowed_tools, tool_calls)
+        tool_results = await self._invoke_tool_calls_in_order(request, tool_calls)
 
         await self._state.memory.add_many([*response.output, *tool_results])
         await delete_messages_by_meta_key(self._state.memory, key=TEMP_MESSAGE_META_KEY, value=True)

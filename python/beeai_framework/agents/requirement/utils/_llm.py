@@ -67,6 +67,7 @@ class RequirementsReasoner:
         *,
         force_tool_call: bool,
         extra_rules: list[Rule] | None = None,
+        apply_forced: bool = True,
     ) -> RequirementAgentRequest:
         hidden: list[AnyTool] = []
         allowed: list[AnyTool] = []
@@ -136,7 +137,7 @@ class RequirementsReasoner:
             if is_prevent_stop:
                 prevent_stop = True
 
-        if forced is not None:
+        if forced is not None and apply_forced:
             allowed.clear()
             _append_if_not_exists(allowed, forced)
             _append_if_not_exists(allowed, self.final_answer)
