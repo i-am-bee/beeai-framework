@@ -61,6 +61,18 @@ class SummarizeMemory(BaseMemory):
                 return
             # Another write or a deletion replaced the history. Retry with the current one.
 
+    async def replace(self, messages: Iterable[AnyMessage]) -> None:
+        """Replace the stored history. If summarizing the new messages fails, put the current ones back and re-raise."""
+        previous = self._messages.copy()
+        new = list(messages)
+        self.reset()
+        try:
+            await self.add_many(new)
+        except Exception:
+            # Adding the messages back would call the model that just failed.
+            self._messages = previous + self._messages
+            raise
+
     async def _summarize_messages(self, messages: list[AnyMessage]) -> str:
         """Summarize a list of messages using the LLM."""
         if not messages:

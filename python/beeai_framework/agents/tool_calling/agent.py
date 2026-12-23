@@ -272,8 +272,7 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
 
         assert state.result is not None
         if self._save_intermediate_steps:
-            self.memory.reset()
-            await self.memory.add_many(state.memory.messages[1:])
+            await self.memory.replace(state.memory.messages[1:])
         else:
             if user_message is not None:
                 await self.memory.add(user_message)
