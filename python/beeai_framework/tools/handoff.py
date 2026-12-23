@@ -18,6 +18,8 @@ from beeai_framework.utils.cloneable import Cloneable
 from beeai_framework.utils.lists import find_index
 from beeai_framework.utils.strings import to_safe_word
 
+BLOCKED_TOOL_NAMES_CONTEXT_KEY = "blocked_tool_names"
+
 
 class HandoffSchema(BaseModel):
     task: str = Field(description="Clearly defined task for the agent to work on based on his abilities.")
@@ -76,6 +78,16 @@ class HandoffTool(Tool[HandoffSchema, ToolRunOptions, StringToolOutput]):
 
         # pyrefly: ignore [bad-assignment]
         target: Runnable[Any] = await self._target.clone() if isinstance(self._target, Cloneable) else self._target
+
+        # Refuse a hand-off whose target holds a tool the calling agent could not use itself.
+        blocked_tool_names = set(context.context.get(BLOCKED_TOOL_NAMES_CONTEXT_KEY) or ())
+        if isinstance(target, BaseAgent) and blocked_tool_names:
+            conflicts = sorted({tool.name for tool in target.meta.tools} & blocked_tool_names)
+            if conflicts:
+                raise ToolError(
+                    f"Cannot hand off to '{target.meta.name or self.name}': the target agent holds "
+                    f"tool(s) not allowed for the calling agent: {', '.join(conflicts)}."
+                )
 
         non_system_messages = [msg for msg in memory.messages if not isinstance(msg, SystemMessage)]
         last_valid_msg_index = find_index(

@@ -38,6 +38,7 @@ from beeai_framework.memory import UnconstrainedMemory
 from beeai_framework.memory.utils import TEMP_MESSAGE_META_KEY, delete_messages_by_meta_key
 from beeai_framework.middleware.stream_tool_call import StreamToolCallMiddleware
 from beeai_framework.tools import AnyTool
+from beeai_framework.tools.handoff import BLOCKED_TOOL_NAMES_CONTEXT_KEY
 from beeai_framework.utils.counter import RetryCounter
 from beeai_framework.utils.lists import ensure_strictly_increasing, find_last_index
 from beeai_framework.utils.strings import generate_random_string, to_json
@@ -196,14 +197,24 @@ class RequirementAgentRunner:
         )
 
     async def _invoke_tool_calls(
-        self, tools: list[AnyTool], tool_calls: list[MessageToolCallContent]
+        self, request: RequirementAgentRequest, tool_calls: list[MessageToolCallContent]
     ) -> list[ToolMessage]:
         tool_results: list[ToolMessage] = []
+        # Track blocked tools across hand-offs so a target cannot invoke a tool the caller was denied.
+        blocked_tool_names = set(self._ctx.context.get(BLOCKED_TOOL_NAMES_CONTEXT_KEY) or ())
+        blocked_tool_names.update(
+            tool.name
+            for tool in request.tools
+            if tool is not request.final_answer and tool not in request.allowed_tools
+        )
 
         for tool_call in await run_tools(
-            tools=tools,
+            tools=request.allowed_tools,
             messages=tool_calls,
-            context={"state": self._state.model_dump()},
+            context={
+                "state": self._state.model_dump(),
+                BLOCKED_TOOL_NAMES_CONTEXT_KEY: sorted(blocked_tool_names),
+            },
         ):
             self._state.steps.append(
                 RequirementAgentRunStateStep(
@@ -323,7 +334,7 @@ class RequirementAgentRunner:
                 )
                 return await self._run(updated_request)
 
-        tool_results = await self._invoke_tool_calls(request.allowed_tools, tool_calls)
+        tool_results = await self._invoke_tool_calls(request, tool_calls)
 
         await self._state.memory.add_many([*response.output, *tool_results])
         await delete_messages_by_meta_key(self._state.memory, key=TEMP_MESSAGE_META_KEY, value=True)
