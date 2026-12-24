@@ -19,6 +19,7 @@ from beeai_framework.serve import MemoryManager
 from beeai_framework.serve.errors import FactoryAlreadyRegisteredError
 from beeai_framework.serve.utils import agent_execution_options, checked_execution_config
 from beeai_framework.template import PromptTemplate
+from beeai_framework.tools.errors import ToolError
 from beeai_framework.tools.tool import AnyTool, Tool
 from beeai_framework.tools.types import ToolOutput
 from beeai_framework.utils.cloneable import Cloneable
@@ -231,6 +232,18 @@ class MCPServer(
         )
 
 
+def _error_reason(error: Exception) -> str:
+    """Describe a tool failure to the client.
+
+    `ToolError.ensure` wraps an exception that is not a `FrameworkError` in a `ToolError` with the default
+    message, so the reason is in its cause. The cause of an error that has its own message is left out.
+    """
+    cause = error.__cause__
+    if cause is not None and isinstance(error, ToolError) and error.message == ToolError().message:
+        return str(cause) or type(cause).__name__
+    return str(error)
+
+
 def _tool_factory(
     tool: AnyTool,
 ) -> MCPNativeTool:
@@ -242,7 +255,7 @@ def _tool_factory(
             error_context = getattr(e, "context", None) or {}
             meta = {"error_context": error_context} if error_context else None
             return MCPCallToolResult(
-                content=[MCPTextContent(type="text", text=f"Error executing tool {tool.name}: {e}")],
+                content=[MCPTextContent(type="text", text=f"Error executing tool {tool.name}: {_error_reason(e)}")],
                 isError=True,
                 _meta=meta,
             )

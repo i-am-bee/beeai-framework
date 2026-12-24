@@ -167,7 +167,11 @@ async function toolFactory(tool: AnyTool): Promise<MCPServerEntry> {
     description: tool.description,
     paramsSchema: paramsSchema,
     callback: async (...args: Parameters<typeof tool.run>) => {
-      const result = await tool.run(...args);
+      const result = await tool.run(...args).catch((error) => {
+        // The client only receives the message, so a generic one would hide the reason.
+        const reason = tool.unwrapError(error);
+        throw reason instanceof Error && reason.message ? reason : error;
+      });
       return {
         content: [
           {

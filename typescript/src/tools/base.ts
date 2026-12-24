@@ -211,10 +211,24 @@ export abstract class Tool<
       Object.assign(e.context, context);
       return e;
     } else {
-      return new ToolError(`Tool "${this.name}" has occurred an error!`, [e], {
+      return new ToolError(this.unexpectedErrorMessage, [e], {
         context,
       });
     }
+  }
+
+  private get unexpectedErrorMessage() {
+    return `Tool "${this.name}" has occurred an error!`;
+  }
+
+  /**
+   * Returns the exception that `run` wrapped in a generic `ToolError`, or the error itself
+   * when the tool threw a `ToolError` of its own.
+   */
+  unwrapError(error: unknown): unknown {
+    return error instanceof ToolError && error.message === this.unexpectedErrorMessage
+      ? (error.errors[0] ?? error)
+      : error;
   }
 
   run(input: ToolInputRaw<this>, options: Partial<TRunOptions> = {}) {

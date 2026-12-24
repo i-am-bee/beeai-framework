@@ -68,6 +68,20 @@ class FailingToolNoContext(Tool[DummyInput, ToolRunOptions, StringToolOutput]):
         raise RuntimeError("unexpected failure")
 
 
+class FailingToolWithCause(FailingToolNoContext):
+    name = "failing_tool_with_cause"
+
+    async def _run(self, input: DummyInput, options: Any, context: RunContext) -> StringToolOutput:
+        raise ToolError("lookup failed", cause=RuntimeError("password=secret"))
+
+
+class FailingToolWithoutMessage(FailingToolNoContext):
+    name = "failing_tool_without_message"
+
+    async def _run(self, input: DummyInput, options: Any, context: RunContext) -> StringToolOutput:
+        raise NotImplementedError
+
+
 class TestToolFactory:
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -114,6 +128,23 @@ class TestToolFactory:
 
         assert isinstance(result.content[0], TextContent)
         assert result.content[0].text.startswith("Error executing tool failing_tool: ")
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("tool", "reason"),
+        [
+            (FailingToolNoContext(), "unexpected failure"),
+            (FailingToolWithoutMessage(), "NotImplementedError"),
+            # The cause of an error the tool raised itself is not sent to the client.
+            (FailingToolWithCause(), "lookup failed"),
+        ],
+    )
+    async def test_error_message_includes_reason(self, tool: FailingToolNoContext, reason: str) -> None:
+        result = await run_tool(_tool_factory(tool), {"value": "test"})
+
+        assert get_field(result, "is_error")
+        assert result.content[0].text == f"Error executing tool {tool.name}: {reason}"
 
     @pytest.mark.unit
     def test_convert_result_passes_through_error_results(self) -> None:

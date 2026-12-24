@@ -9,7 +9,9 @@ import { once } from "node:events";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { MCPServer, MCPServerConfig } from "./server.js";
+import { DynamicTool, ToolError } from "@/tools/base.js";
 import { ThinkTool } from "@/tools/think.js";
 
 const httpServers = vi.hoisted(() => [] as HttpServer[]);
@@ -37,9 +39,7 @@ describe("MCPServer", () => {
     }
   });
 
-  it("serves several streamable HTTP clients at once", async () => {
-    const server = new MCPServer(new MCPServerConfig({ transport: "streamable-http", port: 0 }));
-    server.register(new ThinkTool());
+  async function serve(server: MCPServer) {
     await server.serve();
 
     const [httpServer] = httpServers;
@@ -47,17 +47,64 @@ describe("MCPServer", () => {
       await once(httpServer, "listening");
     }
     const { port } = httpServer.address() as AddressInfo;
-    const url = new URL(`http://127.0.0.1:${port}/mcp`);
+    return new URL(`http://127.0.0.1:${port}/mcp`);
+  }
+
+  async function connect(url: URL, name = "client") {
+    const client = new Client({ name, version: "1.0.0" });
+    clients.push(client);
+    await client.connect(new StreamableHTTPClientTransport(url));
+    return client;
+  }
+
+  it("serves several streamable HTTP clients at once", async () => {
+    const server = new MCPServer(new MCPServerConfig({ transport: "streamable-http", port: 0 }));
+    server.register(new ThinkTool());
+    const url = await serve(server);
 
     for (const name of ["first", "second"]) {
-      const client = new Client({ name, version: "1.0.0" });
-      clients.push(client);
-      await client.connect(new StreamableHTTPClientTransport(url));
+      await connect(url, name);
     }
 
     for (const client of clients) {
       const { tools } = await client.listTools();
       expect(tools.map((tool) => tool.name)).toEqual(["think"]);
     }
+  });
+
+  it.each([
+    {
+      name: "an exception",
+      error: new Error("order 404 not found"),
+      text: "order 404 not found",
+    },
+    {
+      name: "an exception without a message",
+      error: new TypeError(),
+      text: 'Tool "lookup" has occurred an error!',
+    },
+    {
+      // The cause of an error the tool threw itself is not sent to the client.
+      name: "a ToolError with a cause",
+      error: new ToolError("lookup failed", [new Error("password=secret")]),
+      text: "lookup failed",
+    },
+  ])("tells the client why a tool failed with $name", async ({ error, text }) => {
+    const server = new MCPServer(new MCPServerConfig({ transport: "streamable-http", port: 0 }));
+    server.register(
+      new DynamicTool({
+        name: "lookup",
+        description: "Looks up an order.",
+        inputSchema: z.object({ id: z.number() }),
+        handler: async () => {
+          throw error;
+        },
+      }),
+    );
+    const client = await connect(await serve(server));
+
+    const result = await client.callTool({ name: "lookup", arguments: { id: 404 } });
+
+    expect(result).toMatchObject({ isError: true, content: [{ type: "text", text }] });
   });
 });
