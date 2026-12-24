@@ -336,12 +336,11 @@ async def test_emitter_listener_priority() -> None:
 async def test_clone_preserves_listener_order() -> None:
     emitter = Emitter()
     calls: list[str] = []
-    for name, priority in [("a", 0), ("b", 0), ("c", 0), ("high", 2), ("low", -1)]:
-        emitter.on(
-            "event",
-            lambda _, __, n=name: calls.append(n),
-            EmitterOptions(priority=priority, is_blocking=True),
-        )
+    emitter.on("event", lambda _, __: calls.append("a"), EmitterOptions(priority=0, is_blocking=True))
+    emitter.on("event", lambda _, __: calls.append("b"), EmitterOptions(priority=0, is_blocking=True))
+    emitter.on("event", lambda _, __: calls.append("c"), EmitterOptions(priority=0, is_blocking=True))
+    emitter.on("event", lambda _, __: calls.append("high"), EmitterOptions(priority=2, is_blocking=True))
+    emitter.on("event", lambda _, __: calls.append("low"), EmitterOptions(priority=-1, is_blocking=True))
 
     expected = ["high", "a", "b", "c", "low"]
     await emitter.emit("event", None)
