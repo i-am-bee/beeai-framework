@@ -333,6 +333,33 @@ async def test_emitter_listener_priority() -> None:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_clone_preserves_listener_order() -> None:
+    emitter = Emitter()
+    calls: list[str] = []
+    for name, priority in [("a", 0), ("b", 0), ("c", 0), ("high", 2), ("low", -1)]:
+        emitter.on(
+            "event",
+            lambda _, __, n=name: calls.append(n),
+            EmitterOptions(priority=priority, is_blocking=True),
+        )
+
+    expected = ["high", "a", "b", "c", "low"]
+    await emitter.emit("event", None)
+    assert calls == expected
+
+    clone = await emitter.clone()
+    calls.clear()
+    await clone.emit("event", None)
+    assert calls == expected
+
+    double_clone = await clone.clone()
+    calls.clear()
+    await double_clone.emit("event", None)
+    assert calls == expected
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 @pytest.mark.parametrize("removal", ["cleanup_once", "cleanup_repeating", "off"])
 async def test_blocking_listener_skips_listener_removed_during_dispatch(removal: str) -> None:
     emitter = Emitter()
