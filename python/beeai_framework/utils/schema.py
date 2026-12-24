@@ -43,7 +43,8 @@ def _simplify(schema: Schema, path: list[str], config: SimplifyJsonSchemaConfig)
 
     if schema_type == "array":
         items = _simplify(schema.get("items", {}), [*path, "items"], config)
-        schema["items"] = exclude_none(items)
+        # `items` can also be a boolean or, in draft-07, a list with one schema per position.
+        schema["items"] = exclude_none(items) if isinstance(items, dict) else items
 
     for key in ("anyOf", "oneOf"):
         values = schema.get(key)
