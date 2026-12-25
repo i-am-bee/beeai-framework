@@ -67,6 +67,7 @@ class RequirementsReasoner:
         *,
         force_tool_call: bool,
         extra_rules: list[Rule] | None = None,
+        apply_forced: bool = True,
     ) -> RequirementAgentRequest:
         hidden: list[AnyTool] = []
         allowed: list[AnyTool] = []
@@ -103,9 +104,9 @@ class RequirementsReasoner:
             tool = self._find_tool_by_name(tool_name)
             rules.sort(key=lambda x: x.priority, reverse=True)  # DESC
 
-            max_priority = rules[0].priority if rules else 1
             is_allowed = True
             is_forced = False
+            forced_priority = 0
             is_hidden = False
             is_prevent_stop = False
 
@@ -116,6 +117,12 @@ class RequirementsReasoner:
                 if rule.hidden:
                     is_hidden = True
                 if rule.forced:
+                    if not is_forced:
+                        # Rules are sorted by priority DESC, so the first
+                        # forced rule has the highest forced priority. Taking
+                        # it directly (instead of max against a 0 floor) keeps
+                        # all-negative forced priorities comparable.
+                        forced_priority = rule_entry.priority
                     is_forced = True
                 if rule.prevent_stop:
                     is_prevent_stop = True
@@ -128,15 +135,15 @@ class RequirementsReasoner:
 
             if is_allowed:
                 _append_if_not_exists(allowed, tool)
-                if is_forced and (not forced or forced_level < max_priority):
+                if is_forced and (not forced or forced_level < forced_priority):
                     forced = tool
-                    forced_level = max_priority
+                    forced_level = forced_priority
             if is_hidden:
                 _append_if_not_exists(hidden, tool)
             if is_prevent_stop:
                 prevent_stop = True
 
-        if forced is not None:
+        if forced is not None and apply_forced:
             allowed.clear()
             _append_if_not_exists(allowed, forced)
             _append_if_not_exists(allowed, self.final_answer)

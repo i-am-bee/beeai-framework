@@ -128,9 +128,9 @@ export class RequirementsReasoner {
       const tool = this.findToolByName(toolName);
       rules.sort((a, b) => b.priority - a.priority); // DESC
 
-      const maxPriority = rules.length > 0 ? rules[0].priority : 1;
       let isAllowed = true;
       let isForced = false;
+      let forcedPriority = 0;
       let isHidden = false;
       let isPreventStop = false;
 
@@ -143,6 +143,13 @@ export class RequirementsReasoner {
           isHidden = true;
         }
         if (rule.forced) {
+          if (!isForced) {
+            // Rules are sorted by priority DESC, so the first forced rule
+            // has the highest forced priority. Taking it directly (instead
+            // of max against a 0 floor) keeps all-negative forced
+            // priorities comparable.
+            forcedPriority = ruleEntry.priority;
+          }
           isForced = true;
         }
         if (rule.preventStop) {
@@ -162,9 +169,9 @@ export class RequirementsReasoner {
         if (!allowed.includes(tool)) {
           allowed.push(tool);
         }
-        if (isForced && (!forced || forcedLevel < maxPriority)) {
+        if (isForced && (!forced || forcedLevel < forcedPriority)) {
           forced = tool;
-          forcedLevel = maxPriority;
+          forcedLevel = forcedPriority;
         }
       }
       if (isHidden) {
