@@ -17,8 +17,9 @@ import {
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { AnyTool, Tool } from "@/tools/base.js";
 import { runServer } from "./http_server.js";
-import { ZodRawShape, ZodType } from "zod";
-import { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { z, ZodRawShape } from "zod";
+import { ListToolsRequestSchema, ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
+import { SchemaObject } from "ajv";
 
 type MCPServerPrompt =
   | {
@@ -49,12 +50,14 @@ type MCPServerResource =
       callback: ReadResourceTemplateCallback;
     };
 
+const permissiveInputSchema = z.object({}).passthrough();
+
 interface MCPServerTool {
   type: "tool";
   name: string;
   description: string;
-  paramsSchema: ZodRawShape | ToolAnnotations;
-  callback: ToolCallback<ZodRawShape>;
+  inputSchema: SchemaObject;
+  callback: ToolCallback<typeof permissiveInputSchema>;
 }
 
 type MCPServerEntry = MCPServerPrompt | MCPServerResource | MCPServerTool;
@@ -95,7 +98,15 @@ export class MCPServer extends Server<any, MCPServerEntry, MCPServerConfig, neve
     for (const entry of entries) {
       switch (entry.type) {
         case "tool":
-          server.tool(entry.name, entry.description, entry.paramsSchema, entry.callback);
+          // Arguments are validated by the tool itself, not by the SDK.
+          server.registerTool(
+            entry.name,
+            {
+              description: entry.description,
+              inputSchema: permissiveInputSchema,
+            },
+            entry.callback,
+          );
           break;
         case "prompt":
           if ("argsSchema" in entry) {
@@ -115,6 +126,19 @@ export class MCPServer extends Server<any, MCPServerEntry, MCPServerConfig, neve
           throw new ValueError("Input type is not supported by this server.");
       }
     }
+
+    const tools = entries.filter((entry): entry is MCPServerTool => entry.type === "tool");
+    if (tools.length > 0) {
+      // List each tool with its own JSON Schema, which may not be representable as Zod.
+      server.server.setRequestHandler(ListToolsRequestSchema, () => ({
+        tools: tools.map((entry) => ({
+          name: entry.name,
+          description: entry.description,
+          inputSchema: entry.inputSchema,
+        })) as ListToolsResult["tools"],
+      }));
+    }
+
     return server;
   }
 
@@ -156,16 +180,12 @@ export class MCPServer extends Server<any, MCPServerEntry, MCPServerConfig, neve
 }
 
 async function toolFactory(tool: AnyTool): Promise<MCPServerEntry> {
-  const schema = await tool.inputSchema();
-  if (!(schema instanceof ZodType)) {
-    throw new ValueError("JsonSchema is not supported for MCP tools.");
-  }
-  const paramsSchema = schema.shape;
+  const inputSchema = await tool.getInputJsonSchema();
   return {
     type: "tool",
     name: tool.name,
     description: tool.description,
-    paramsSchema: paramsSchema,
+    inputSchema: inputSchema,
     callback: async (...args: Parameters<typeof tool.run>) => {
       const result = await tool.run(...args);
       return {
