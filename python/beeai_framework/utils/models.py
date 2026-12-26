@@ -212,7 +212,7 @@ class JSONSchemaModel(ABC, BaseModel):
                     # (e.g. mcp-go's WithObject emits {"type": "object", "properties": {}}), so keep it a dict.
                     if target_type is dict and (param.get("properties") or "additionalProperties" in param):
                         target_type = cls.create(param_name, param)
-                    elif target_type is list and param.get("items"):
+                    elif target_type is list and param.get("items") and not isinstance(param["items"], list):
                         tmp_name = f"{param_name}_tmp"
                         given_field, given_field_info = create_field(tmp_name, param.get("items"), {tmp_name})  # type: ignore
                         target_type = list[given_field]  # type: ignore

@@ -322,7 +322,7 @@ class Emitter:
             trace=self.trace.model_copy() if self.trace else None,
             events=self._events.copy(),
         )
-        for listener in self._listeners:
+        for listener in reversed(self._listeners):
             cloned.on(listener.raw, listener.callback, listener.options.model_copy() if listener.options else None)
 
         return cloned

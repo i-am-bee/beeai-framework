@@ -599,3 +599,35 @@ async def test_second_result_keeps_the_call_and_first_result(sync_threshold: flo
     reply = AssistantMessage("done")
     await memory.add(reply)
     assert memory.messages == [reply]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("sync_threshold", [2, 0.25], ids=["add", "sync"])
+async def test_evicts_consecutive_tool_calls_with_their_results(sync_threshold: float) -> None:
+    memory = TokenMemory(max_tokens=200, sync_threshold=sync_threshold)
+    call_a, result_a = _exchange("call_a", "x" * 200)
+    call_b, result_b = _exchange("call_b", "x" * 200)
+    # Two tool calls in consecutive assistant messages, then both results.
+    await memory.add_many([call_a, call_b, result_a, result_b])
+
+    # Evicting call_a alone would make room, but result_a must not stay behind without it.
+    question = UserMessage("y" * 140)
+    await memory.add(question)
+
+    assert memory.messages == [question]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("sync_threshold", [2, 0.25], ids=["add", "sync"])
+async def test_result_after_consecutive_tool_calls_keeps_every_call(sync_threshold: float) -> None:
+    memory = TokenMemory(max_tokens=200, sync_threshold=sync_threshold)
+    call_a, result_a = _exchange("call_a", "x" * 270)
+    call_b, result_b = _exchange("call_b", "x" * 270)
+    await memory.add_many([UserMessage("fetch both pages"), call_a, call_b, result_a])
+
+    # Room for result_b runs out after the question is evicted; call_a belongs to the exchange it joins, so it stays.
+    await memory.add(result_b)
+
+    assert memory.messages == [call_a, call_b, result_a, result_b]
