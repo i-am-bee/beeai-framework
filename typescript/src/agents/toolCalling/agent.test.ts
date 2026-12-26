@@ -154,4 +154,107 @@ describe("ToolCallingAgent retry limits", () => {
       tool.emitter.destroy();
     }
   });
+
+  it("retries failed LLM calls according to execution.maxRetriesPerStep", async () => {
+    class TransientErrorModel extends ChatModel {
+      modelId = "scripted";
+      providerId = "test";
+      emitter = Emitter.root.child({
+        namespace: ["model", "scriptedTransientError"],
+        creator: this,
+      });
+      calls = 0;
+      constructor(private readonly failuresBeforeSuccess: number) {
+        super();
+      }
+      loadSnapshot(snapshot: ReturnType<typeof this.createSnapshot>) {
+        Object.assign(this, snapshot);
+      }
+      async _create(_input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+        this.calls++;
+        if (this.calls <= this.failuresBeforeSuccess) {
+          throw new Error(`transient failure ${this.calls}`);
+        }
+        return new ChatModelOutput([
+          new AssistantMessage([
+            {
+              type: "tool-call",
+              toolName: "final_answer",
+              toolCallId: `call-${this.calls}`,
+              input: { response: "recovered" },
+            },
+          ]),
+        ]);
+      }
+      async *_createStream(input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+        yield await this._create(input, ctx);
+      }
+    }
+
+    const model = new TransientErrorModel(2);
+    const agent = new ToolCallingAgent({
+      llm: model,
+      tools: [],
+      memory: new UnconstrainedMemory(),
+      execution: { maxRetriesPerStep: 2 },
+    });
+    try {
+      const result = await agent.run({ prompt: "hello" });
+      expect(result.result.text).toBe("recovered");
+      expect(model.calls).toBe(3);
+    } finally {
+      agent.destroy();
+      model.destroy();
+    }
+  });
+
+  it("respects per-run execution.maxRetriesPerStep override", async () => {
+    class TransientErrorModel extends ChatModel {
+      modelId = "scripted";
+      providerId = "test";
+      emitter = Emitter.root.child({
+        namespace: ["model", "scriptedTransientErrorOverride"],
+        creator: this,
+      });
+      calls = 0;
+      loadSnapshot(snapshot: ReturnType<typeof this.createSnapshot>) {
+        Object.assign(this, snapshot);
+      }
+      async _create(_input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+        this.calls++;
+        if (this.calls === 1) {
+          throw new Error("transient failure 1");
+        }
+        return new ChatModelOutput([
+          new AssistantMessage([
+            {
+              type: "tool-call",
+              toolName: "final_answer",
+              toolCallId: `call-${this.calls}`,
+              input: { response: "recovered" },
+            },
+          ]),
+        ]);
+      }
+      async *_createStream(input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+        yield await this._create(input, ctx);
+      }
+    }
+
+    const model = new TransientErrorModel();
+    const agent = new ToolCallingAgent({
+      llm: model,
+      tools: [],
+      memory: new UnconstrainedMemory(),
+      execution: { maxRetriesPerStep: 0 },
+    });
+    try {
+      const result = await agent.run({ prompt: "hello" }, { execution: { maxRetriesPerStep: 1 } });
+      expect(result.result.text).toBe("recovered");
+      expect(model.calls).toBe(2);
+    } finally {
+      agent.destroy();
+      model.destroy();
+    }
+  });
 });
