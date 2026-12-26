@@ -280,6 +280,38 @@ describe("Token Memory", () => {
     },
   );
 
+  it.each([
+    ["add", 2],
+    ["sync", 0.25],
+  ])("Evicts consecutive tool calls with their results (%s)", async (_, syncThreshold) => {
+    const instance = new TokenMemory({ maxTokens: 200, syncThreshold });
+    const [callA, resultA] = toolExchange("call_a", "x".repeat(200));
+    const [callB, resultB] = toolExchange("call_b", "x".repeat(200));
+    // Two tool calls in consecutive assistant messages, then both results.
+    await instance.addMany([callA!, callB!, resultA!, resultB!]);
+
+    // Evicting callA alone would make room, but resultA must not stay behind without it.
+    const question = new UserMessage("y".repeat(80));
+    await instance.add(question);
+
+    expect(instance.messages).toEqual([question]);
+  });
+
+  it.each([
+    ["add", 2],
+    ["sync", 0.25],
+  ])("Keeps every consecutive call when a result arrives (%s)", async (_, syncThreshold) => {
+    const instance = new TokenMemory({ maxTokens: 200, syncThreshold });
+    const [callA, resultA] = toolExchange("call_a", "x".repeat(270));
+    const [callB, resultB] = toolExchange("call_b", "x".repeat(270));
+    await instance.addMany([new UserMessage("fetch both pages"), callA!, callB!, resultA!]);
+
+    // Room for resultB runs out after the question is evicted; callA belongs to the exchange it joins, so it stays.
+    await instance.add(resultB!);
+
+    expect(instance.messages).toEqual([callA, callB, resultA, resultB]);
+  });
+
   it("Serializes", async () => {
     const instance = getInstance({
       llmFactor: 2,
