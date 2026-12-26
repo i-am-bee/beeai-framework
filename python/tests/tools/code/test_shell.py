@@ -4,6 +4,7 @@
 import asyncio
 import sys
 from contextvars import Context
+from pathlib import Path
 
 import pytest
 
@@ -48,6 +49,22 @@ async def test_timeout_kills_process(tool: ShellTool) -> None:
 async def test_missing_binary_raises(tool: ShellTool) -> None:
     with pytest.raises(ToolError, match="Command not found"):
         await tool.run({"command": ["this-command-does-not-exist-xyz"], "timeout_seconds": 5})
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_missing_binary_raises_with_valid_cwd(tool: ShellTool, tmp_path: Path) -> None:
+    with pytest.raises(ToolError, match="Command not found"):
+        await tool.run({"command": ["this-command-does-not-exist-xyz"], "cwd": str(tmp_path), "timeout_seconds": 5})
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["missing", "file.txt"])
+async def test_invalid_cwd_is_not_reported_as_missing_command(tool: ShellTool, tmp_path: Path, name: str) -> None:
+    (tmp_path / "file.txt").touch()
+    with pytest.raises(ToolError, match="Working directory not found"):
+        await tool.run({"command": [sys.executable, "--version"], "cwd": str(tmp_path / name), "timeout_seconds": 5})
 
 
 @pytest.mark.unit
