@@ -93,7 +93,7 @@ class TokenMemory(BaseMemory):
             ),
         }
 
-        if not 0 <= self._threshold <= 1:
+        if not 0 < self._threshold <= 1:
             raise ValueError('"capacity_threshold" must be a number in range (0, 1)')
 
     @staticmethod
