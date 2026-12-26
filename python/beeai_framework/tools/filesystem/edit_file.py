@@ -29,10 +29,13 @@ class FileEditToolInput(BaseModel):
     # overwrite mode
     content: str | None = Field(default=None, description="Full new content. Required for mode='overwrite'.")
     # replace mode
-    old: str | None = Field(default=None, description="Exact text to find. Required for mode='replace'.")
+    # An empty `old` matches between every character (str.count("") == len + 1), so the occurrence check
+    # would pass and the replace would corrupt the file.
+    old: str | None = Field(default=None, min_length=1, description="Exact text to find. Required for mode='replace'.")
     new: str | None = Field(default=None, description="Replacement text. Required for mode='replace'.")
     expected_occurrences: int = Field(
         default=1,
+        ge=0,
         description=(
             "Expected number of times `old` appears. Replace fails without writing if the count differs, "
             "preventing the most common agent edit footgun (silent over-matching)."

@@ -159,6 +159,32 @@ async def test_edit_replace_occurrence_mismatch_fails(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_edit_replace_rejects_empty_old(tmp_path: Path) -> None:
+    # An empty old matches between every character, so it would pass the occurrence check and
+    # corrupt the file instead of failing.
+    target = tmp_path / "a.py"
+    target.write_text("hello\n")
+    with pytest.raises(ToolInputValidationError):
+        await FileEditTool().run(
+            {"mode": "replace", "path": str(target), "old": "", "new": "X", "expected_occurrences": 6}
+        )
+    assert target.read_text() == "hello\n"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_edit_replace_rejects_negative_expected_occurrences(tmp_path: Path) -> None:
+    target = tmp_path / "a.py"
+    target.write_text("hello\n")
+    with pytest.raises(ToolInputValidationError):
+        await FileEditTool().run(
+            {"mode": "replace", "path": str(target), "old": "hello", "new": "world", "expected_occurrences": -1}
+        )
+    assert target.read_text() == "hello\n"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_tools_route_through_installed_backend() -> None:
     """Swap in a stub backend via `setup_file_backend` and confirm both tools use it."""
 
