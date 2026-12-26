@@ -118,10 +118,7 @@ class RequirementsReasoner:
                     is_hidden = True
                 if rule.forced:
                     if not is_forced:
-                        # Rules are sorted by priority DESC, so the first
-                        # forced rule has the highest forced priority. Taking
-                        # it directly (instead of max against a 0 floor) keeps
-                        # all-negative forced priorities comparable.
+                        # Rules are sorted DESC, so the first forced rule has the highest forced priority.
                         forced_priority = rule_entry.priority
                     is_forced = True
                 if rule.prevent_stop:

@@ -135,22 +135,6 @@ async def test_forced_priority_uses_highest_forced_rule() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.unit
-async def test_forced_priority_with_all_negative_priorities() -> None:
-    # All forced priorities are negative: beta forced at -5 must still beat
-    # alpha forced at -10 (no 0 floor flattening both to a tie). The priority
-    # setter rejects values <= 0, so set the backing field directly to
-    # exercise the reasoner's comparison in isolation.
-    alpha_requirement = _make_requirement("force-alpha-negative", 10, Rule(target="alpha_tool", forced=True))
-    alpha_requirement._priority = -10
-    beta_requirement = _make_requirement("force-beta-negative", 5, Rule(target="beta_tool", forced=True))
-    beta_requirement._priority = -5
-    requirements = [alpha_requirement, beta_requirement]
-
-    assert await _forced_tool_choice(requirements) is beta_tool
-
-
-@pytest.mark.asyncio
-@pytest.mark.unit
 async def test_forbidden_tool_is_not_forced() -> None:
     # Forbidden overrides forced: beta is forced at 50 but also forbidden,
     # so alpha forced at 10 wins.

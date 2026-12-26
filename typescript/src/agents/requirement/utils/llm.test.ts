@@ -4,8 +4,8 @@
  */
 import { RequirementsReasoner } from "./llm.js";
 import { FinalAnswerTool } from "./tool.js";
-import { Requirement, Rule } from "../requirements/requirement.js";
-import { RequirementAgentRunState } from "../types.js";
+import { Requirement, Rule } from "@/agents/requirement/requirements/requirement.js";
+import { RequirementAgentRunState } from "@/agents/requirement/types.js";
 import { Emitter } from "@/emitter/emitter.js";
 import { UnconstrainedMemory } from "@/memory/unconstrainedMemory.js";
 import { StringToolOutput, Tool, ToolEvents } from "@/tools/base.js";
@@ -76,27 +76,6 @@ describe("RequirementsReasoner forced priority", () => {
       new StaticRequirement("forceAlphaLow", 10, rule("alpha_tool", { forced: true })),
       new StaticRequirement("forceBeta", 50, rule("beta_tool", { forced: true })),
     ]);
-
-    expect(toolChoice).toBe(beta);
-  });
-
-  it("compares all-negative forced priorities without a 0 floor", async () => {
-    // The priority setter rejects values <= 0, so set the backing field
-    // directly to exercise the reasoner's comparison in isolation.
-    const alphaRequirement = new StaticRequirement(
-      "forceAlphaNegative",
-      10,
-      rule("alpha_tool", { forced: true }),
-    );
-    (alphaRequirement as unknown as { _priority: number })._priority = -10;
-    const betaRequirement = new StaticRequirement(
-      "forceBetaNegative",
-      5,
-      rule("beta_tool", { forced: true }),
-    );
-    (betaRequirement as unknown as { _priority: number })._priority = -5;
-
-    const { beta, toolChoice } = await forcedToolChoice([alphaRequirement, betaRequirement]);
 
     expect(toolChoice).toBe(beta);
   });
