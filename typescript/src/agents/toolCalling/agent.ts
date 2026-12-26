@@ -224,8 +224,7 @@ export class ToolCallingAgent extends BaseAgent<
     }
 
     if (this.input.saveIntermediateSteps) {
-      this.memory.reset();
-      await this.memory.addMany(state.memory.messages.slice(1));
+      await this.memory.replace(state.memory.messages.slice(1));
     } else {
       await this.memory.addMany(state.memory.messages.slice(-2));
     }

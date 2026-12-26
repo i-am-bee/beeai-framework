@@ -125,6 +125,15 @@ New summary:
     }
   }
 
+  protected override checkpoint() {
+    // Adding the summary again would call the model, which may be what failed.
+    const summary = this.summary;
+    return () => {
+      this.summary = summary;
+      this.revision++;
+    };
+  }
+
   reset() {
     this.generation = Symbol();
     this.summary = "";
