@@ -104,9 +104,9 @@ class RequirementsReasoner:
             tool = self._find_tool_by_name(tool_name)
             rules.sort(key=lambda x: x.priority, reverse=True)  # DESC
 
-            max_priority = rules[0].priority if rules else 1
             is_allowed = True
             is_forced = False
+            forced_priority = 0
             is_hidden = False
             is_prevent_stop = False
 
@@ -117,6 +117,9 @@ class RequirementsReasoner:
                 if rule.hidden:
                     is_hidden = True
                 if rule.forced:
+                    if not is_forced:
+                        # Rules are sorted DESC, so the first forced rule has the highest forced priority.
+                        forced_priority = rule_entry.priority
                     is_forced = True
                 if rule.prevent_stop:
                     is_prevent_stop = True
@@ -129,9 +132,9 @@ class RequirementsReasoner:
 
             if is_allowed:
                 _append_if_not_exists(allowed, tool)
-                if is_forced and (not forced or forced_level < max_priority):
+                if is_forced and (not forced or forced_level < forced_priority):
                     forced = tool
-                    forced_level = max_priority
+                    forced_level = forced_priority
             if is_hidden:
                 _append_if_not_exists(hidden, tool)
             if is_prevent_stop:
