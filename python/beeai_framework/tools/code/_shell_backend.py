@@ -85,7 +85,8 @@ class LocalShellBackend(ShellBackend):
                 *command,
                 cwd=cwd,
                 env=merged_env,
-                stdin=asyncio.subprocess.PIPE if input_text is not None else None,
+                # Never inherit our stdin: a stdio server (MCP, ACP) receives its protocol messages there.
+                stdin=asyncio.subprocess.PIPE if input_text is not None else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 **session_options,
