@@ -247,6 +247,7 @@ export class RequirementAgentRunner {
 
       const request = await this.createRequest();
       await this.ctx.emitter.emit("start", { state: this.state, request });
+      this.iterationErrorCounter.reset();
       const response = await this.runIteration(request);
       await this.ctx.emitter.emit("success", { state: this.state, response });
     }
