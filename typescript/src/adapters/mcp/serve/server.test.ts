@@ -189,4 +189,19 @@ describe("MCPServer", () => {
     });
     expect(invalid.isError).toBe(true);
   });
+
+  it("refuses to serve a tool whose input schema is not an object", async () => {
+    const tool = new DynamicTool({
+      name: "either",
+      description: "Accepts a string or a number",
+      inputSchema: { anyOf: [{ type: "string" }, { type: "number" }] },
+      async handler(input) {
+        return new StringToolOutput(JSON.stringify(input));
+      },
+    });
+
+    const server = new MCPServer(new MCPServerConfig({ transport: "streamable-http", port: 0 }));
+    server.register(tool);
+    await expect(server.serve()).rejects.toThrow("must have an object input schema");
+  });
 });

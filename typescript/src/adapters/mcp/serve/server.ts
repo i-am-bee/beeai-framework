@@ -181,6 +181,12 @@ export class MCPServer extends Server<any, MCPServerEntry, MCPServerConfig, neve
 
 async function toolFactory(tool: AnyTool): Promise<MCPServerEntry> {
   const inputSchema = await tool.getInputJsonSchema();
+  // MCP clients reject the whole tools/list response if one tool's input schema is not an object.
+  if (inputSchema.type !== "object") {
+    throw new ValueError(
+      `Tool '${tool.name}' must have an object input schema to be served over MCP.`,
+    );
+  }
   return {
     type: "tool",
     name: tool.name,
