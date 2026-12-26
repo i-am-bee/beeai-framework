@@ -5,7 +5,7 @@ from types import NoneType
 from typing import Annotated, Any, Literal, get_args
 
 import pytest
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, create_model
 from pydantic._internal._model_construction import ModelMetaclass
 
 from beeai_framework.utils import JSONSchemaModel
@@ -246,6 +246,24 @@ def test_open_object_with_empty_additional_properties_schema() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("filters", [{"type": "object"}, {"type": "object", "properties": {}}])
+def test_nested_object_without_properties_accepts_any_keys(filters: dict[str, Any]) -> None:
+    # mcp-go's WithObject emits {"type": "object", "properties": {}} for an object parameter
+    schema = {
+        "type": "object",
+        "properties": {"query": {"type": "string"}, "filters": filters},
+        "required": ["query", "filters"],
+    }
+
+    model = JSONSchemaModel.create("test_nested_open_object", schema)
+    value = {"query": "bugs", "filters": {"state": "open", "labels": ["bug"]}}
+    assert model.model_validate(value).model_dump() == value
+
+    with pytest.raises(ValidationError):
+        model.model_validate({**value, "unknown": True})
+
+
+@pytest.mark.unit
 def test_json_schema_model(test_json_schema: dict[str, list[str] | str | Any]) -> None:
     model = JSONSchemaModel.create("test_json_schema", test_json_schema)
     assert model.model_json_schema()
@@ -449,6 +467,15 @@ def test_simplify_schema() -> None:
         "title": "list_application_needs",
         "type": "object",
     }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+def test_simplify_schema_drops_only_branches_that_match_nothing(keyword: str) -> None:
+    value = {keyword: [{}, False, {"not": {}}, {"type": "null"}]}
+    schema = {"type": "object", "properties": {"value": value}}
+    simplify_json_schema(schema)
+    assert schema["properties"] == {"value": {keyword: [{}, {"type": "null"}]}}
 
 
 @pytest.mark.unit
@@ -766,3 +793,36 @@ def test_boolean_subschemas_accept_any_value() -> None:
     data = {"key": "k", "value": {"a": [1, 2]}, "tags": ["x", 3]}
     assert model.model_validate(data).model_dump() == data
     assert model.model_fields["value"].annotation is Any
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("items", [True, [{"type": "number"}, {"type": "string"}]])
+def test_array_items_that_are_not_an_object(items: Any) -> None:
+    # google/jsonschema-go marshals `[]any` as `{"type": "array", "items": true}`;
+    # draft-07 tuples (e.g. from zod-to-json-schema) list one schema per position.
+    schema = {"type": "object", "properties": {"values": {"type": "array", "items": items}}, "required": ["values"]}
+    model = JSONSchemaModel.create("set_values", schema)
+
+    data = {"values": [1, "x"]}
+    assert model.model_validate(data).model_dump() == data
+    assert model.model_json_schema()["properties"]["values"]["items"] == items
+    with pytest.raises(ValidationError):
+        model.model_validate({"values": "x"})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["x", 1, {"a": [1]}, None])
+def test_nullable_any_property_accepts_any_value(value: Any) -> None:
+    # Pydantic, and so FastMCP, emits `{"anyOf": [{}, {"type": "null"}]}` for `Any | None`.
+    source = create_model("Args", required=(Any | None, ...), optional=(Any | None, None), items=(list[Any | None], []))
+    schema = source.model_json_schema()
+    model = JSONSchemaModel.create("set_value", schema)
+
+    data = {"required": value, "optional": value, "items": [value]}
+    assert model.model_validate(data).model_dump() == data
+    assert model.model_validate({"required": value}).model_dump(exclude_unset=True) == {"required": value}
+    with pytest.raises(ValidationError):
+        model.model_validate({})
+
+    # The model must not be told that the parameters only take null.
+    assert model.model_json_schema()["properties"] == schema["properties"]

@@ -19,7 +19,7 @@ class GlobToolInput(BaseModel):
     pattern: str = Field(description="Glob pattern, e.g. '**/*.py' or 'src/**/*.ts'.")
     root: str = Field(default=".", description="Directory to search from.")
     include_hidden: bool = Field(default=False, description="Include entries whose name starts with a dot.")
-    limit: int = Field(default=1000, description="Maximum number of paths to return.")
+    limit: int = Field(default=1000, ge=1, description="Maximum number of paths to return.")
 
 
 class GlobTool(Tool[GlobToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]]]):

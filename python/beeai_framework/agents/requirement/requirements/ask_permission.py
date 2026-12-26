@@ -1,7 +1,7 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Self
 
 from typing_extensions import override
 
@@ -102,6 +102,17 @@ class AskPermissionRequirement(Requirement[RequirementAgentRunState]):
             )
             for target, state in self._state.items()
         ]
+
+    async def clone(self) -> Self:
+        instance: Self = await super().clone()
+        instance._include = self._include.copy()
+        instance._exclude = self._exclude.copy()
+        instance._state = self._state.copy()
+        instance._remember_choices = self._remember_choices
+        instance._hide_disallowed = self._hide_disallowed
+        instance._always_allow = self._always_allow
+        instance._handler = self._handler
+        return instance
 
 
 async def _default_handler(tool: AnyTool, input: dict[str, Any]) -> bool:

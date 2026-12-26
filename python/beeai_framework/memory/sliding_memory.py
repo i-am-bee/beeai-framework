@@ -52,7 +52,8 @@ class SlidingMemoryConfig:
     handlers: SlidingMemoryHandlers | None = None
 
     async def clone(self) -> "SlidingMemoryConfig":
-        return dataclasses.replace(self)
+        handlers = self.handlers.copy() if self.handlers is not None else None
+        return dataclasses.replace(self, handlers=handlers)
 
 
 class SlidingMemory(BaseMemory):

@@ -6,7 +6,6 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from beeai_framework.utils.dicts import exclude_none
-from beeai_framework.utils.lists import remove_falsy
 
 Schema = dict[str, Any]
 
@@ -44,12 +43,18 @@ def _simplify(schema: Schema, path: list[str], config: SimplifyJsonSchemaConfig)
 
     if schema_type == "array":
         items = _simplify(schema.get("items", {}), [*path, "items"], config)
-        schema["items"] = exclude_none(items)
+        # `items` can also be a boolean or, in draft-07, a list with one schema per position.
+        schema["items"] = exclude_none(items) if isinstance(items, dict) else items
 
     for key in ("anyOf", "oneOf"):
         values = schema.get(key)
         if values and isinstance(values, list):
-            values = remove_falsy([_simplify(v, [*path, key, f"{[idx]}"], config) for idx, v in enumerate(values)])
+            # Only drop the branches that match nothing. `{}` matches any value (Pydantic emits it for `Any | None`).
+            values = [
+                _simplify(v, [*path, key, f"{[idx]}"], config)
+                for idx, v in enumerate(values)
+                if v is not False and v != {"not": {}}
+            ]
 
             if len(values) == 1:
                 return values[0]

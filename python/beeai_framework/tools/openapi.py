@@ -81,6 +81,16 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
         self.headers = headers or {}
         self.path = path
         self.method = method
+        if path is None and method is None:
+            # With a single operation the input schema leaves out "path" and "method", so `_run` must know them.
+            operations = [
+                (operation_path, operation_method)
+                for operation_path, path_spec in self.open_api_schema.get("paths", {}).items()
+                for operation_method, method_spec in path_spec.items()
+                if _is_operation(operation_method, method_spec)
+            ]
+            if len(operations) == 1:
+                [(self.path, self.method)] = operations
 
         server_urls = [
             server.get("url") for server in self.open_api_schema.get("servers", []) if server.get("url") is not None
@@ -398,7 +408,9 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
         new_params = urlencode(search_params, doseq=True)
         url = urlunparse(parsed_url._replace(query=new_params))
 
-        body = input_dict.get("body")
+        # Leave out the optional body fields the model did not set. Dumped as null, they would be sent as
+        # `"field": null`, which a PATCH (JSON Merge Patch) reads as "clear this field". Explicit nulls are kept.
+        body = tool_input.model_dump(exclude_unset=True).get("body")
         # The input schema prefers an application/json request body, so send it as JSON, not form-encoded.
         path_spec = self.open_api_schema.get("paths", {}).get(raw_path, {})
         request_body = self._request_body(path_spec.get(method) or path_spec.get(method.lower()) or {})

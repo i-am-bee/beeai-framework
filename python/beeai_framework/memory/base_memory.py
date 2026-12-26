@@ -41,6 +41,18 @@ class BaseMemory(ABC):
             index = None if start is None else start + counter
             await self.add(msg, index)
 
+    async def replace(self, messages: Iterable[AnyMessage]) -> None:
+        """Replace the stored history. If the new messages cannot be stored, put the current ones back and re-raise."""
+        previous = self.messages.copy()
+        new = list(messages)
+        self.reset()
+        try:
+            await self.add_many(new)
+        except Exception:
+            self.reset()
+            await self.add_many(previous)
+            raise
+
     async def delete_many(self, messages: Iterable[AnyMessage]) -> None:
         """Delete multiple messages from memory."""
         for msg in list(messages):
@@ -50,7 +62,7 @@ class BaseMemory(ABC):
         """Remove and insert messages at a specific position."""
         total = len(self.messages)
         start = max(total + start, 0) if start < 0 else start
-        delete_count = min(delete_count, total - start)
+        delete_count = max(0, min(delete_count, total - start))
 
         deleted_items = self.messages[start : start + delete_count]
         await self.delete_many(deleted_items)

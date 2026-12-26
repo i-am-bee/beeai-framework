@@ -84,6 +84,7 @@ class Requirement(ABC, Generic[T]):
         instance.priority = self.priority
         instance.enabled = self.enabled
         instance.state = self.state.copy()
+        instance.middlewares = self.middlewares.copy()
         return instance
 
     def to_json_safe(self) -> dict[str, Any]:

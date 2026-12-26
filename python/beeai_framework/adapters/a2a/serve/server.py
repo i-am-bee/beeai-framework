@@ -268,7 +268,7 @@ class A2AServer(
 
         loop = asyncio.get_running_loop()
 
-        async def shutdown(sig: signal.Signals) -> None:
+        async def shutdown() -> None:
             """Gracefully shutdown the servers."""
             try:
                 health_servicer.set("", health_pb2.HealthCheckResponse.NOT_SERVING)
@@ -280,8 +280,14 @@ class A2AServer(
 
             await grpc_server.stop(5)
 
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(sig, lambda s=sig: asyncio.create_task(shutdown(s)))  # type: ignore[misc]
+        try:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                loop.add_signal_handler(sig, lambda: asyncio.create_task(shutdown()))
+        except NotImplementedError:
+            # On Windows the event loop cannot install signal handlers.
+            use_signal_handlers = False
+        else:
+            use_signal_handlers = True
 
         await grpc_server.start()
         health_servicer.set("", health_pb2.HealthCheckResponse.SERVING)
@@ -289,7 +295,17 @@ class A2AServer(
             health_servicer.set(service_name, health_pb2.HealthCheckResponse.SERVING)
 
         try:
-            await asyncio.gather(http_server.serve(), grpc_server.wait_for_termination())
+            if use_signal_handlers:
+                await asyncio.gather(http_server.serve(), grpc_server.wait_for_termination())
+            else:
+                # Let the agent card server's lifetime control gRPC, including on cancellation.
+                try:
+                    await http_server.serve()
+                    # uvicorn re-raises Ctrl+C on exit, so asyncio cancels this task. Let the cancellation
+                    # surface here, otherwise it would interrupt the graceful gRPC stop below.
+                    await asyncio.sleep(0)
+                finally:
+                    await shutdown()
         finally:
             # stops the tasks the handler keeps alive (e.g. one waiting for input)
             await request_handler.aclose()

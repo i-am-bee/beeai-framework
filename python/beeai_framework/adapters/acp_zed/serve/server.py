@@ -155,7 +155,8 @@ async def _stream_messages_since(conn: Client, session_id: str, messages: list[A
 
 def _requirement_agent_factory(agent: RequirementAgent, *, server: ACPZedServer[Any]) -> ACPZedServerAgent:
     async def run_turn(session_id: str, prompt: list[PromptBlock], conn: Client, session: RequirementAgent) -> str:
-        last_seen: Any = None
+        # The run state holds the stored history too; start after it so earlier turns are not sent again.
+        last_seen: Any = session.memory.messages[-1] if session.memory.messages else None
         async for data, _event in session.run(acp_zed_prompt_to_framework_msgs(prompt)):
             last_seen = await _stream_messages_since(conn, session_id, data.state.memory.messages, last_seen)
             if isinstance(data, RequirementAgentSuccessEvent) and data.state.answer is not None:
@@ -169,7 +170,8 @@ def _requirement_agent_factory(agent: RequirementAgent, *, server: ACPZedServer[
 
 def _tool_calling_agent_factory(agent: ToolCallingAgent, *, server: ACPZedServer[Any]) -> ACPZedServerAgent:
     async def run_turn(session_id: str, prompt: list[PromptBlock], conn: Client, session: ToolCallingAgent) -> str:
-        last_seen: Any = None
+        # The run state holds the stored history too; start after it so earlier turns are not sent again.
+        last_seen: Any = session.memory.messages[-1] if session.memory.messages else None
         async for data, _event in session.run(acp_zed_prompt_to_framework_msgs(prompt)):
             last_seen = await _stream_messages_since(conn, session_id, data.state.memory.messages, last_seen)
             if isinstance(data, ToolCallingAgentSuccessEvent) and data.state.result is not None:
@@ -232,11 +234,10 @@ def _lite_agent_factory(agent: LiteAgent, *, server: ACPZedServer[Any]) -> ACPZe
 
         # Surface tool calls and results that accumulated in memory during the turn,
         # since LiteAgent's emitter only exposes `final_answer`.
+        messages = session.memory.messages
+        start = find_index(messages, lambda m: m is last_seen, fallback=-1, reverse_traversal=True) + 1
         await _stream_messages_since(
-            conn,
-            session_id,
-            [m for m in session.memory.messages if isinstance(m, ToolMessage)],
-            last_seen if isinstance(last_seen, ToolMessage) else None,
+            conn, session_id, [m for m in messages[start:] if isinstance(m, ToolMessage)], None
         )
         return "end_turn"
 

@@ -1,9 +1,12 @@
 # Copyright 2026 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
+import signal
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
+from unittest.mock import AsyncMock, Mock
 
 import a2a.client as a2a_client
 import a2a.types as a2a_types
@@ -135,14 +138,17 @@ async def test_app_without_v0_3_compat_rejects_v0_3_clients(monkeypatch: pytest.
     assert "error" in response
 
 
-async def test_app_reports_health_and_closes_the_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("protocol", ["jsonrpc", "http_json"])
+async def test_app_reports_health_and_closes_the_handler(
+    protocol: Literal["jsonrpc", "http_json"], monkeypatch: pytest.MonkeyPatch
+) -> None:
     closed: list[bool] = []
 
     async def aclose(self: DefaultRequestHandler) -> None:
         closed.append(True)
 
     monkeypatch.setattr(DefaultRequestHandler, "aclose", aclose)
-    app = build_app(monkeypatch, A2AServerConfig(protocol="jsonrpc"), {})
+    app = build_app(monkeypatch, A2AServerConfig(protocol=protocol), {})
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=BASE_URL) as client:
         assert (await client.get("/health")).status_code == 503
@@ -151,6 +157,71 @@ async def test_app_reports_health_and_closes_the_handler(monkeypatch: pytest.Mon
         assert (await client.get("/health")).status_code == 503
 
     assert closed == [True]
+
+
+@pytest.mark.parametrize("sig", [None, signal.SIGINT, signal.SIGTERM])
+async def test_grpc_server_shutdown(monkeypatch: pytest.MonkeyPatch, sig: signal.Signals | None) -> None:
+    # A loop without signal support relies on the agent card server exiting.
+    register = Mock(side_effect=NotImplementedError if sig is None else None)
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", register)
+    set_signal = Mock()
+    monkeypatch.setattr(signal, "signal", set_signal)
+    logger = Mock()
+    monkeypatch.setattr(a2a_server, "logger", logger)
+    grpc_server = Mock(start=AsyncMock(), stop=AsyncMock(), wait_for_termination=AsyncMock())
+    monkeypatch.setattr(a2a_server.grpc.aio, "server", lambda: grpc_server)
+    monkeypatch.setattr(a2a_server.a2a_routes, "create_agent_card_routes", lambda _: [])
+    monkeypatch.setattr(a2a_server.reflection, "enable_server_reflection", Mock())
+
+    async def serve_card() -> None:
+        grpc_server.start.assert_awaited_once_with()
+        if sig is not None:
+            callbacks = dict(call.args for call in register.call_args_list)
+            assert set(callbacks) == {signal.SIGINT, signal.SIGTERM}
+            await callbacks[sig]()
+
+    http_server = Mock(serve=AsyncMock(side_effect=serve_card), should_exit=False)
+    monkeypatch.setattr(a2a_server.uvicorn, "Server", lambda _: http_server)
+    handler = Mock(aclose=AsyncMock())
+    server = A2AServer(config=A2AServerConfig(protocol="grpc"))
+    await server._start_grpc_server(a2a_types.AgentCard(), handler)
+
+    http_server.serve.assert_awaited_once_with()
+    assert http_server.should_exit
+    grpc_server.stop.assert_awaited_once_with(5)
+    handler.aclose.assert_awaited_once_with()
+    logger.info.assert_any_call("grpc server started at 0.0.0.0:9999")
+    set_signal.assert_not_called()
+
+
+async def test_grpc_server_stops_gracefully_after_ctrl_c_without_signal_handlers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", Mock(side_effect=NotImplementedError))
+    stopped: list[float] = []
+
+    async def stop(grace: float) -> None:
+        await asyncio.sleep(0)  # a pending cancellation would be raised here
+        stopped.append(grace)
+
+    grpc_server = Mock(start=AsyncMock(), stop=stop)
+    monkeypatch.setattr(a2a_server.grpc.aio, "server", lambda: grpc_server)
+    monkeypatch.setattr(a2a_server.a2a_routes, "create_agent_card_routes", lambda _: [])
+    monkeypatch.setattr(a2a_server.reflection, "enable_server_reflection", Mock())
+
+    async def serve_card() -> None:
+        # uvicorn re-raises SIGINT when it exits and asyncio.run() then cancels the main task
+        main_task.cancel()
+
+    monkeypatch.setattr(a2a_server.uvicorn, "Server", lambda _: Mock(serve=serve_card))
+    handler = Mock(aclose=AsyncMock())
+    server = A2AServer(config=A2AServerConfig(protocol="grpc"))
+    main_task = asyncio.create_task(server._start_grpc_server(a2a_types.AgentCard(), handler))
+    with pytest.raises(asyncio.CancelledError):
+        await main_task
+
+    assert stopped == [5]
+    handler.aclose.assert_awaited_once_with()
 
 
 async def test_a2a_agent_sends_files_to_the_server(monkeypatch: pytest.MonkeyPatch) -> None:

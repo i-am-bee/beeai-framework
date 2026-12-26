@@ -1,6 +1,7 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 from collections.abc import AsyncGenerator
 
 import pytest
@@ -57,6 +58,81 @@ class _StreamingSummaryModel(_StubSummaryModel):
     async def _create_stream(self, input: ChatModelInput, run: RunContext) -> AsyncGenerator[ChatModelOutput]:
         for token in ["The ", "user ", "said ", "hello."]:
             yield ChatModelOutput(output=[AssistantMessage(token, id="summary")])
+
+
+class _PausingSummaryModel(_StubSummaryModel):
+    """Echo the whole prompt so a missing message cannot be due to summarization."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def _create(self, input: ChatModelInput, run: RunContext) -> ChatModelOutput:
+        prompt = input.messages[-1].text
+        self.prompts.append(prompt)
+        if "slow-note" in prompt:
+            self.started.set()
+            await self.release.wait()
+        return ChatModelOutput(output=[AssistantMessage(prompt)])
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("operation", ["add", "reset", "delete"])
+async def test_pending_summary_respects_intervening_changes(batch: bool, operation: str) -> None:
+    model = _PausingSummaryModel()
+    memory = SummarizeMemory(model)
+    if operation == "delete":
+        await memory.add(UserMessage("old-note"))
+
+    slow = UserMessage("slow-note")
+    write = memory.add_many(iter([slow, UserMessage("batch-note")])) if batch else memory.add(slow)
+    pending = asyncio.create_task(write)
+    try:
+        await asyncio.wait_for(model.started.wait(), timeout=5)
+        if operation == "reset":
+            memory.reset()
+        elif operation == "delete":
+            assert await memory.delete(memory.messages[0])
+        await asyncio.wait_for(memory.add(UserMessage("fast-note")), timeout=5)
+        assert "fast-note" in memory.messages[0].text
+    finally:
+        model.release.set()
+        await pending
+
+    assert len(memory.messages) == 1
+    summary = memory.messages[0].text
+    await memory.add(UserMessage("next-note"))
+    assert "next-note" in model.prompts[-1]
+    for text in (summary, model.prompts[-1]):
+        assert "fast-note" in text
+        assert "old-note" not in text
+        # Only reset drops the pending write. Deleting another message must not lose it.
+        assert ("slow-note" in text) == (operation != "reset")
+        assert ("batch-note" in text) == (operation != "reset" and batch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_sequential_writes_summarize_once_per_write() -> None:
+    model = _StubSummaryModel()
+    memory = SummarizeMemory(model)
+    template = (
+        "Summarize the following conversation. Be concise but include all key information.\n\n"
+        "Previous messages:\n{}\n\nSummary:"
+    )
+
+    await memory.add(UserMessage("one"))
+    assert memory.messages[0].text == "SUMMARY"
+    await memory.add_many([UserMessage("two"), AssistantMessage("three")])
+
+    assert memory.messages[0].text == "SUMMARY"
+    assert model.prompts == [
+        template.format("user: one"),
+        template.format("system: SUMMARY\nuser: two\nassistant: three"),
+    ]
 
 
 @pytest.mark.asyncio

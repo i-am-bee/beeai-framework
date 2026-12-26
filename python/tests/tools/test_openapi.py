@@ -612,3 +612,100 @@ async def test_operation_request_has_no_read_timeout(monkeypatch: pytest.MonkeyP
 
     assert len(timeouts) == 1
     assert timeouts[0].read is None
+
+
+def _patch_task_schema() -> dict[str, Any]:
+    return {
+        "openapi": "3.0.0",
+        "info": {"title": "Tasks", "version": "1.0"},
+        "servers": [{"url": "https://example.invalid"}],
+        "paths": {
+            "/tasks/{id}": {
+                "patch": {
+                    "operationId": "updateTask",
+                    "parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "title": {"type": "string"},
+                                        "done": {"type": "boolean"},
+                                        "owner": {
+                                            "type": "object",
+                                            "properties": {"name": {"type": "string"}, "email": {"type": "string"}},
+                                        },
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+
+
+async def _run_patch_task(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any]) -> httpx.Request:
+    requests: list[httpx.Request] = []
+
+    async def fake_send(self: httpx.AsyncClient, request: httpx.Request, **kwargs: object) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, text="{}")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_send)
+
+    [tool] = OpenAPITool.from_schema(_patch_task_schema())
+    await tool.run({"parameters": {"id": "42"}, "body": body})
+    [request] = requests
+    return request
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_unset_optional_body_fields_are_omitted(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Sending `"title": null` for a field the model did not set would clear it on a PATCH (JSON Merge Patch).
+    request = await _run_patch_task(monkeypatch, {"done": True, "owner": {"name": "Bee"}})
+
+    assert request.method == "PATCH"
+    assert request.url.path == "/tasks/42"
+    assert json.loads(request.content) == {"done": True, "owner": {"name": "Bee"}}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_explicit_null_body_fields_are_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = await _run_patch_task(monkeypatch, {"title": None, "done": False})
+
+    assert json.loads(request.content) == {"title": None, "done": False}
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_single_operation_schema_used_directly(monkeypatch: pytest.MonkeyPatch) -> None:
+    # With one operation the input schema has no "path"/"method", so the tool must route to that operation.
+    schema = _schema(
+        "https://example.invalid/api",
+        "/pets/{petId}",
+        {"parameters": [{"name": "petId", "in": "path", "required": True, "schema": {"type": "string"}}]},
+    )
+    requests: list[httpx.Request] = []
+
+    async def fake_send(self: httpx.AsyncClient, request: httpx.Request, **kwargs: object) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, text="{}")
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_send)
+
+    tool = OpenAPITool(schema)
+    assert set(tool.input_schema.model_fields) == {"parameters"}
+    await tool.run({"parameters": {"petId": "7"}})
+
+    [request] = requests
+    assert request.method == "GET"
+    assert str(request.url) == "https://example.invalid/api/pets/7"
+
+    cloned = await tool.clone()
+    assert (cloned.path, cloned.method) == ("/pets/{petId}", "get")
