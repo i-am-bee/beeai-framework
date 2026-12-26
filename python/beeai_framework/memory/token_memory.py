@@ -22,19 +22,27 @@ def _prompt_text(msg: AnyMessage) -> str:
     return "".join(parts)
 
 
+def _has_tool_calls(message: AnyMessage) -> bool:
+    return isinstance(message, AssistantMessage) and bool(message.get_tool_calls())
+
+
 def _tool_exchange(messages: list[AnyMessage], index: int) -> slice:
     """Return the span of the tool exchange the message at index belongs to (itself if none).
 
-    An exchange is an assistant message with tool calls followed by the tool messages that answer it. Chat APIs
-    (OpenAI, Anthropic) reject a tool result without its call, so the memory evicts an exchange as a whole.
+    An exchange is a run of consecutive assistant messages with tool calls followed by the tool messages that answer
+    them. Chat APIs (OpenAI, Anthropic) reject a tool result without its call, so the memory evicts an exchange as a
+    whole.
     """
     start = index
     while start > 0 and isinstance(messages[start], ToolMessage):
         start -= 1
-    first = messages[start]
-    if not (isinstance(first, AssistantMessage) and first.get_tool_calls()):
+    while start > 0 and _has_tool_calls(messages[start]) and _has_tool_calls(messages[start - 1]):
+        start -= 1
+    if not _has_tool_calls(messages[start]):
         return slice(index, index + 1)
-    end = start + 1
+    end = start
+    while end < len(messages) and _has_tool_calls(messages[end]):
+        end += 1
     while end < len(messages) and isinstance(messages[end], ToolMessage):
         end += 1
     return slice(start, end) if start <= index < end else slice(index, index + 1)
@@ -48,8 +56,7 @@ def _joined_exchange(messages: list[AnyMessage], position: int, message: AnyMess
     if not isinstance(message, ToolMessage) or position == 0:
         return []
     exchange = messages[_tool_exchange(messages, position - 1)]
-    first = exchange[0]
-    return exchange if isinstance(first, AssistantMessage) and first.get_tool_calls() else []
+    return exchange if _has_tool_calls(exchange[0]) else []
 
 
 def simple_estimate(msg: AnyMessage) -> int:
