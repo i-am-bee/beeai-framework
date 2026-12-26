@@ -796,6 +796,21 @@ def test_boolean_subschemas_accept_any_value() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("items", [True, [{"type": "number"}, {"type": "string"}]])
+def test_array_items_that_are_not_an_object(items: Any) -> None:
+    # google/jsonschema-go marshals `[]any` as `{"type": "array", "items": true}`;
+    # draft-07 tuples (e.g. from zod-to-json-schema) list one schema per position.
+    schema = {"type": "object", "properties": {"values": {"type": "array", "items": items}}, "required": ["values"]}
+    model = JSONSchemaModel.create("set_values", schema)
+
+    data = {"values": [1, "x"]}
+    assert model.model_validate(data).model_dump() == data
+    assert model.model_json_schema()["properties"]["values"]["items"] == items
+    with pytest.raises(ValidationError):
+        model.model_validate({"values": "x"})
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("value", ["x", 1, {"a": [1]}, None])
 def test_nullable_any_property_accepts_any_value(value: Any) -> None:
     # Pydantic, and so FastMCP, emits `{"anyOf": [{}, {"type": "null"}]}` for `Any | None`.
