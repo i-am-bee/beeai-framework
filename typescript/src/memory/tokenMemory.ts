@@ -39,19 +39,27 @@ function promptText(msg: Message): string {
   return msg.text;
 }
 
-// The span of the tool exchange the message at `index` belongs to (the message alone if none): an assistant
-// message with tool calls and the tool messages that answer it. Chat APIs (OpenAI, Anthropic) reject a tool result
-// without its call, so the memory evicts an exchange as a whole.
+const hasToolCalls = (msg: Message | undefined) =>
+  msg instanceof AssistantMessage && msg.getToolCalls().length > 0;
+
+// The span of the tool exchange the message at `index` belongs to (the message alone if none): a run of consecutive
+// assistant messages with tool calls and the tool messages that answer them. Chat APIs (OpenAI, Anthropic) reject a
+// tool result without its call, so the memory evicts an exchange as a whole.
 function toolExchange(messages: Message[], index: number): [number, number] {
   let start = index;
   while (start > 0 && messages[start] instanceof ToolMessage) {
     start--;
   }
-  const first = messages[start];
-  if (!(first instanceof AssistantMessage && first.getToolCalls().length > 0)) {
+  while (start > 0 && hasToolCalls(messages[start]) && hasToolCalls(messages[start - 1])) {
+    start--;
+  }
+  if (!hasToolCalls(messages[start])) {
     return [index, index + 1];
   }
-  let end = start + 1;
+  let end = start;
+  while (end < messages.length && hasToolCalls(messages[end])) {
+    end++;
+  }
   while (end < messages.length && messages[end] instanceof ToolMessage) {
     end++;
   }
@@ -65,10 +73,7 @@ function joinedExchange(messages: Message[], position: number, message: Message)
     return [];
   }
   const [start, end] = toolExchange(messages, position - 1);
-  const first = messages[start];
-  return first instanceof AssistantMessage && first.getToolCalls().length > 0
-    ? messages.slice(start, end)
-    : [];
+  return hasToolCalls(messages[start]) ? messages.slice(start, end) : [];
 }
 
 const simpleEstimate: Handlers["estimate"] = (msg: Message) =>
