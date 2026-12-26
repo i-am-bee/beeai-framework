@@ -75,6 +75,7 @@ export class RequirementsReasoner {
     state: RequirementAgentRunState,
     forceTool: boolean,
     extraRules: Rule[] = [],
+    applyForced = true,
   ): Promise<RequirementAgentRequest> {
     const hidden: AnyTool[] = [];
     const allowed: AnyTool[] = [];
@@ -182,7 +183,7 @@ export class RequirementsReasoner {
     }
 
     // If forced tool is set, only allow it and final answer
-    if (forced) {
+    if (forced && applyForced) {
       allowed.length = 0;
       if (!allowed.includes(forced)) {
         allowed.push(forced);
