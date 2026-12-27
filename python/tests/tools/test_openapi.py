@@ -31,6 +31,7 @@ paths:
 
 class _FakeResponse:
     def __init__(self, text: str, content_type: str) -> None:
+        self.url = "https://example.invalid/openapi.yaml"
         self.text = text
         self.headers = {"Content-Type": content_type}
 
@@ -59,6 +60,52 @@ async def test_from_url_parses_yaml_schema(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(tools) == 1
     assert tools[0].name == "ping"
     assert tools[0].url == "https://example.invalid"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "application/YAML; charset=utf-8",
+        "text/x-yml",
+        "text/plain; charset=utf-8",
+        "application/octet-stream",
+        "",
+    ],
+)
+async def test_from_url_parses_yaml_with_non_standard_content_type(
+    monkeypatch: pytest.MonkeyPatch, content_type: str
+) -> None:
+    headers = {"Content-Type": content_type} if content_type else {}
+
+    async def fake_get(self: httpx.AsyncClient, url: str, *args: object, **kwargs: object) -> httpx.Response:
+        return httpx.Response(200, text=YAML_SPEC, headers=headers, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    tools = await OpenAPITool.from_url("https://example.invalid/openapi.yaml")
+
+    assert len(tools) == 1
+    assert tools[0].name == "ping"
+    assert tools[0].url == "https://example.invalid"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_from_url_invalid_non_mapping_body_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_get(self: httpx.AsyncClient, url: str, *args: object, **kwargs: object) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text="not an openapi document",
+            headers={"Content-Type": "text/plain"},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    with pytest.raises(ValueError):
+        await OpenAPITool.from_url("https://example.invalid/openapi")
 
 
 @pytest.mark.unit
@@ -709,6 +756,42 @@ async def test_single_operation_schema_used_directly(monkeypatch: pytest.MonkeyP
 
     cloned = await tool.clone()
     assert (cloned.path, cloned.method) == ("/pets/{petId}", "get")
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("server_url", "expected_url"),
+    [
+        ("/api/v3", "https://example.invalid/api/v3/ping"),
+        ("v3", "https://example.invalid/docs/v3/ping"),
+        ("../v3", "https://example.invalid/v3/ping"),
+        ("/", "https://example.invalid/ping"),
+        ("//api.example.invalid/v3", "https://api.example.invalid/v3/ping"),
+        ("http://api.example.invalid/v3", "http://api.example.invalid/v3/ping"),
+    ],
+)
+async def test_from_url_resolves_server_url_against_the_document(
+    monkeypatch: pytest.MonkeyPatch, server_url: str, expected_url: str
+) -> None:
+    schema = {
+        "openapi": "3.0.0",
+        "info": {"title": "Demo", "version": "1.0"},
+        "servers": [{"url": server_url}],
+        "paths": {"/ping": {"get": {"operationId": "ping", "responses": {"200": {"description": "ok"}}}}},
+    }
+    requested: list[str] = []
+
+    async def fake_send(self: httpx.AsyncClient, request: httpx.Request, **kwargs: object) -> httpx.Response:
+        requested.append(str(request.url))
+        return httpx.Response(200, json=schema, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", fake_send)
+
+    [tool] = await OpenAPITool.from_url("https://example.invalid/docs/openapi.json")
+    await tool.run({})
+
+    assert requested == ["https://example.invalid/docs/openapi.json", expected_url]
 
 
 @pytest.mark.unit

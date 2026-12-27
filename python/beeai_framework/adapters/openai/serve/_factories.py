@@ -97,10 +97,10 @@ def _chat_model_factory(llm: ChatModel, *, metadata: OpenAIServerMetadata | None
 
     async def stream(input: list[AnyMessage]) -> AsyncIterable[OpenAIEvent]:
         cloned_llm = await llm.clone()
-        async for data, event in cloned_llm.run(input, stream=True):
+        async for data, _ in cloned_llm.run(input, stream=True):
             if isinstance(data, ChatModelNewTokenEvent):
                 yield OpenAIEvent(text=data.value.last_message.text)
-            if isinstance(event, ChatModelSuccessEvent):
-                yield OpenAIEvent(append=False, finish_reason=data.value.finish_reason)
+            if isinstance(data, ChatModelSuccessEvent):
+                yield OpenAIEvent(finish_reason=data.value.finish_reason)
 
     return OpenAIModel(llm, model_id=metadata.get("name") or llm.model_id, stream=stream)

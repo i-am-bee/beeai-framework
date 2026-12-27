@@ -19,10 +19,21 @@ from beeai_framework.backend.message import (
     MessageToolResultContent,
     UserMessage,
 )
+from beeai_framework.backend.utils import parse_broken_json
 from beeai_framework.logger import Logger
 from beeai_framework.utils.lists import cast_list
 
 logger = Logger(__name__)
+
+
+def _parse_tool_call_args(raw_args: str) -> dict[str, Any]:
+    if not raw_args or not raw_args.strip():
+        return {}
+    try:
+        parsed = json.loads(raw_args)
+    except (json.JSONDecodeError, TypeError):
+        parsed = parse_broken_json(raw_args, fallback={})
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def beeai_message_to_watsonx_orchestrate_message(message: AnyMessage) -> list[watsonx_orchestrate_api.ChatMessage]:
@@ -42,7 +53,7 @@ def beeai_message_to_watsonx_orchestrate_message(message: AnyMessage) -> list[wa
                             watsonx_orchestrate_api.ChatToolCall(
                                 id=t.id,
                                 function=watsonx_orchestrate_api.ChatToolFunctionDefinition(
-                                    name=t.tool_name, arguments=json.loads(t.args)
+                                    name=t.tool_name, arguments=_parse_tool_call_args(t.args)
                                 ),
                                 type=t.type,
                             )

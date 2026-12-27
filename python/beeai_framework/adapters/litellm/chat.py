@@ -230,22 +230,24 @@ class LiteLLMChatModel(ChatModel, ABC):
         text = ""
         is_empty = True
         last_chunk: ChatModelOutput | None = None
-        async for _chunk in response:
-            is_empty = False
-            new_chunk = self._transform_output(_chunk)
+        # Closing this generator does not close LiteLLM's stream, so without this the provider keeps generating.
+        async with contextlib.aclosing(response):
+            async for _chunk in response:
+                is_empty = False
+                new_chunk = self._transform_output(_chunk)
 
-            if last_chunk is None:
-                last_chunk = new_chunk
-            else:
-                last_chunk.merge(new_chunk)
+                if last_chunk is None:
+                    last_chunk = new_chunk
+                else:
+                    last_chunk.merge(new_chunk)
 
-            if not is_valid_unicode_escape_sequence(last_chunk.get_text_content()):
-                continue
+                if not is_valid_unicode_escape_sequence(last_chunk.get_text_content()):
+                    continue
 
-            if input.stream_partial_tool_calls or last_chunk.is_valid():
-                text += last_chunk.get_text_content()
-                yield last_chunk
-                last_chunk = None
+                if input.stream_partial_tool_calls or last_chunk.is_valid():
+                    text += last_chunk.get_text_content()
+                    yield last_chunk
+                    last_chunk = None
 
         if is_empty:
             # TODO: issue https://github.com/BerriAI/litellm/issues/8868

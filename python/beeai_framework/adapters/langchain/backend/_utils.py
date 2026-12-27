@@ -24,6 +24,7 @@ from beeai_framework.backend import (
     UserMessage,
 )
 from beeai_framework.backend.message import MessageFileContent, MessageImageContentImageUrl
+from beeai_framework.backend.utils import parse_broken_json
 from beeai_framework.tools import AnyTool
 from beeai_framework.utils.lists import cast_list, remove_falsy
 from beeai_framework.utils.strings import to_json
@@ -152,6 +153,16 @@ def to_lc_message_content(
         return None
 
 
+def _parse_tool_call_args(raw_args: str) -> dict[str, Any]:
+    if not raw_args or not raw_args.strip():
+        return {}
+    try:
+        parsed = json.loads(raw_args)
+    except (json.JSONDecodeError, TypeError):
+        parsed = parse_broken_json(raw_args, fallback={})
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def to_lc_messages(messages: list[AnyMessage]) -> list[LCBaseMessage]:
     output_messages: list[LCBaseMessage] = []
     for message in messages:
@@ -168,7 +179,8 @@ def to_lc_messages(messages: list[AnyMessage]) -> list[LCBaseMessage]:
                     content,
                     id=message.id,
                     tool_calls=[
-                        LCToolCall(name=t.tool_name, args=json.loads(t.args), id=t.id) for t in message.get_tool_calls()
+                        LCToolCall(name=t.tool_name, args=_parse_tool_call_args(t.args), id=t.id)
+                        for t in message.get_tool_calls()
                     ],
                 )
             )

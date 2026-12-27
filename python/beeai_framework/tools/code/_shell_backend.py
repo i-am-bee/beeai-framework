@@ -85,12 +85,16 @@ class LocalShellBackend(ShellBackend):
                 *command,
                 cwd=cwd,
                 env=merged_env,
-                stdin=asyncio.subprocess.PIPE if input_text is not None else None,
+                # Never inherit our stdin: a stdio server (MCP, ACP) receives its protocol messages there.
+                stdin=asyncio.subprocess.PIPE if input_text is not None else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 **session_options,
             )
-        except FileNotFoundError as e:
+        except (FileNotFoundError, NotADirectoryError) as e:
+            # An invalid `cwd` raises the same errors as a missing command.
+            if cwd is not None and not os.path.isdir(cwd):
+                raise ToolError(f"Working directory not found: {cwd!r}") from e
             raise ToolError(f"Command not found: {command[0]!r}") from e
 
         stdin_bytes = input_text.encode() if input_text is not None else None

@@ -230,13 +230,13 @@ class GrepTool(Tool[GrepToolInput, ToolRunOptions, JSONToolOutput[dict[str, Any]
                 continue
             try:
                 with path.open("r", encoding="utf-8", errors="replace") as fh:
-                    file_lines = fh.readlines()
-                stripped = {n: line.rstrip("\n") for n, line in enumerate(file_lines, start=1)}
-                for line_no, line in enumerate(file_lines, start=1):
+                    # Like ripgrep, match without the newline, which `\s` and `[^x]` would otherwise match.
+                    lines = {n: line.rstrip("\n") for n, line in enumerate(fh, start=1)}
+                for line_no, line in lines.items():
                     if regex.search(line):
-                        match = {"path": str(path), "line": line_no, "text": stripped[line_no]}
+                        match = {"path": str(path), "line": line_no, "text": line}
                         if input.context_lines:
-                            _add_context(match, stripped, input.context_lines)
+                            _add_context(match, lines, input.context_lines)
                         matches.append(match)
                         if len(matches) > input.max_results:
                             truncated = True

@@ -408,3 +408,64 @@ async def test_native_tool_calls_skip_text_json_fallback() -> None:
         middleware.destroy()
 
     assert [event.output for event in events] == ["fallback_query"]
+
+
+# ---------------------------------------------------------------------------
+# Values that are not text
+# ---------------------------------------------------------------------------
+
+
+class _Point(BaseModel):
+    x: int
+
+
+class _ValueInput(BaseModel):
+    query: int | bool | list[str] | _Point | None
+
+
+class _ValueTool(FakeSearchTool):
+    # pyrefly: ignore [bad-override]
+    input_schema = _ValueInput
+
+
+_NON_TEXT_VALUES = [
+    pytest.param("123", id="number"),
+    pytest.param("0", id="zero"),
+    pytest.param("false", id="boolean"),
+    pytest.param('["a","b"]', id="list"),
+    pytest.param("[]", id="empty-list"),
+    pytest.param('{"x":1}', id="object"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("as_text", [False, True], ids=["tool-call", "text"])
+@pytest.mark.parametrize("value", _NON_TEXT_VALUES)
+async def test_non_text_value_is_emitted_once_as_json(value: str, as_text: bool) -> None:
+    tool = _ValueTool()
+    args = f'{{"query": {value}}}'
+    text = f'{{"name": "{tool.name}", "parameters": {args}}}' if as_text else args
+    model = _SequentialToolModel(
+        stream_chunks=[
+            [
+                ChatModelOutput(
+                    output=[
+                        AssistantMessage(
+                            char if as_text else MessageToolCallContent(id="c1", tool_name=tool.name, args=char)
+                        )
+                    ]
+                )
+                for char in text
+            ]
+        ]
+    )
+    middleware = StreamToolCallMiddleware(tool, key="query")
+    events: list[StreamToolCallMiddlewareUpdateEvent] = []
+    middleware.emitter.on("update", lambda data, _: events.append(data))
+    try:
+        await model.run([UserMessage("hi")], stream=True).middleware(middleware)
+    finally:
+        middleware.destroy()
+
+    assert [(event.delta, event.output) for event in events] == [(value, value)]

@@ -93,7 +93,7 @@ class TokenMemory(BaseMemory):
             ),
         }
 
-        if not 0 <= self._threshold <= 1:
+        if not 0 < self._threshold <= 1:
             raise ValueError('"capacity_threshold" must be a number in range (0, 1)')
 
     @staticmethod
@@ -222,10 +222,13 @@ class TokenMemory(BaseMemory):
             self._messages.insert(index, message)
             self._tokens_by_message[key] = token_info
 
-            dirty_count = sum(
+            # Documented rule (and TypeScript): start real tokenization once the used budget reaches
+            # max_tokens * sync_threshold. A share of dirty messages is not the trigger: it synced on
+            # every add while the history was small and stopped while a long history drifted.
+            has_dirty = any(
                 self._tokens_by_message.get(self._get_message_key(msg), {}).get("dirty", True) for msg in self._messages
             )
-            if len(self._messages) > 0 and dirty_count / len(self._messages) >= self._sync_threshold:
+            if has_dirty and self.tokens_used >= self._max_tokens * self._sync_threshold:
                 await self.sync()
         except Exception:
             self._restore(messages, tokens_by_message)

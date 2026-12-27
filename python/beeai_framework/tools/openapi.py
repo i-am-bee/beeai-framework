@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from typing import Any, Self, Union
-from urllib.parse import parse_qs, quote, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 from pydantic import BaseModel, Field, InstanceOf, RootModel
@@ -459,13 +459,26 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
             response = await client.get(open_api_url)
             response.raise_for_status()
 
-            content_type = response.headers.get("Content-Type", "")
-            if "yaml" in content_type:
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "yaml" in content_type or "yml" in content_type:
                 import yaml
 
                 content = yaml.safe_load(response.text)
             else:
-                content = response.json()
+                try:
+                    content = response.json()
+                except ValueError:
+                    import yaml
+
+                    parsed = yaml.safe_load(response.text)
+                    if not isinstance(parsed, dict):
+                        raise
+                    content = parsed
+
+            # OpenAPI resolves a relative server URL (e.g. "/api/v3") against the location of the document.
+            for server in content.get("servers") or []:
+                if server.get("url") is not None:
+                    server["url"] = urljoin(str(response.url), server["url"])
 
             return cls.from_schema(content, api_url=api_url)
 

@@ -161,6 +161,7 @@ export class ToolCallingAgent extends BaseAgent<
         tools,
         toolChoice: forceFinalAnswer ? finalAnswerTool : tools.length > 1 ? "required" : tools[0],
         stream: false,
+        maxRetries: execution.maxRetriesPerStep,
       });
       await state.memory.addMany(response.messages);
 
@@ -224,8 +225,7 @@ export class ToolCallingAgent extends BaseAgent<
     }
 
     if (this.input.saveIntermediateSteps) {
-      this.memory.reset();
-      await this.memory.addMany(state.memory.messages.slice(1));
+      await this.memory.replace(state.memory.messages.slice(1));
     } else {
       await this.memory.addMany(state.memory.messages.slice(-2));
     }

@@ -240,6 +240,12 @@ export class TokenMemory extends BaseMemory {
     }
   }
 
+  protected override checkpoint() {
+    // Adding the messages again would call the tokenizer, which may be what failed.
+    const state = this.captureState();
+    return () => this.restoreState(state);
+  }
+
   private captureState(...pending: Message[]): TokenMemoryState {
     const messages = [...this.messages];
     return {

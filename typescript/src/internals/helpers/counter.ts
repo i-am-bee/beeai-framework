@@ -21,6 +21,12 @@ export class RetryCounter extends Serializable {
     this.remaining = maxRetries;
   }
 
+  reset(): void {
+    this.remaining = this.maxRetries;
+    this.lastError = undefined;
+    this.finalError = undefined;
+  }
+
   use(error?: Error) {
     if (this.finalError) {
       throw this.finalError;
