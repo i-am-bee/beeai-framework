@@ -173,6 +173,16 @@ async def test_edit_replace_rejects_empty_old(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+async def test_edit_overwrite_accepts_empty_old(tmp_path: Path) -> None:
+    # Models often send "" for the arguments of the other mode.
+    target = tmp_path / "a.py"
+    target.write_text("hello\n")
+    await FileEditTool().run({"mode": "overwrite", "path": str(target), "content": "new\n", "old": "", "new": ""})
+    assert target.read_text() == "new\n"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_edit_replace_rejects_negative_expected_occurrences(tmp_path: Path) -> None:
     target = tmp_path / "a.py"
     target.write_text("hello\n")
