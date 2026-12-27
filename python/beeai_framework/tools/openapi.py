@@ -100,14 +100,17 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
         if self.url is None:
             raise ToolError("OpenAPI schema hasn't any server with url specified. Pass it manually.")
 
-        name = name or self.open_api_schema.get("info", {}).get("title", "").strip()
-        if name is None:
+        info = self.open_api_schema.get("info")
+        info = info if isinstance(info, dict) else {}
+        raw_title = info.get("title")
+        name = (name or (raw_title if isinstance(raw_title, str) else "")).strip()
+        if not name:
             raise ToolError("OpenAPI schema hasn't 'name' specified. Pass it manually.")
         self._name = to_safe_word(name.replace("{", "").replace("}", "").rstrip("/").rstrip("_"))
 
         self._description = (
             description
-            or self.open_api_schema.get("info", {}).get("description", None)
+            or info.get("description")
             or (
                 "Performs REST API requests to the servers and retrieves the response. "
                 "The server API interfaces are defined in OpenAPI schema. \n"

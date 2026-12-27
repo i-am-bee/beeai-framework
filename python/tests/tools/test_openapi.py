@@ -709,3 +709,37 @@ async def test_single_operation_schema_used_directly(monkeypatch: pytest.MonkeyP
 
     cloned = await tool.clone()
     assert (cloned.path, cloned.method) == ("/pets/{petId}", "get")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "info",
+    [
+        None,
+        {"title": None},
+        {},
+        {"title": "   "},
+    ],
+)
+def test_init_raises_tool_error_for_missing_or_null_title(info: dict[str, Any] | None) -> None:
+    schema: dict[str, Any] = {
+        "openapi": "3.0.0",
+        "info": info,
+        "servers": [{"url": "https://example.invalid"}],
+        "paths": {},
+    }
+    with pytest.raises(ToolError, match="name"):
+        OpenAPITool(schema)
+
+
+@pytest.mark.unit
+def test_init_with_null_info_and_explicit_name() -> None:
+    schema: dict[str, Any] = {
+        "openapi": "3.0.0",
+        "info": None,
+        "servers": [{"url": "https://example.invalid"}],
+        "paths": {},
+    }
+    tool = OpenAPITool(schema, name="CustomTool")
+    assert tool.name == "customtool"
+    assert tool.description
