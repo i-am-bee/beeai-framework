@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from typing import Any, Self, Union
-from urllib.parse import parse_qs, quote, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 from pydantic import BaseModel, Field, InstanceOf, RootModel
@@ -463,6 +463,11 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
                 content = yaml.safe_load(response.text)
             else:
                 content = response.json()
+
+            # OpenAPI resolves a relative server URL (e.g. "/api/v3") against the location of the document.
+            for server in content.get("servers") or []:
+                if server.get("url") is not None:
+                    server["url"] = urljoin(str(response.url), server["url"])
 
             return cls.from_schema(content, api_url=api_url)
 
