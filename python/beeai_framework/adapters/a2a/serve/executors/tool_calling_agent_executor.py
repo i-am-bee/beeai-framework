@@ -40,13 +40,20 @@ class ToolCallingAgentExecutor(BaseA2AAgentExecutor):
         ) -> None:
             nonlocal last_msg
             messages = data.state.memory.messages
+            if not messages:
+                return
             if last_msg is None:
                 last_msg = messages[-1]
 
             cur_index = find_index(messages, lambda msg: msg is last_msg, fallback=-1, reverse_traversal=True)
             for message in messages[cur_index + 1 :]:
-                if (isinstance(message, ToolMessage) and message.content[0].tool_name == "final_answer") or (
+                if (
+                    isinstance(message, ToolMessage)
+                    and message.content
+                    and message.content[0].tool_name == "final_answer"
+                ) or (
                     isinstance(message, AssistantMessage)
+                    and message.content
                     and isinstance(message.content[0], MessageToolCallContent)
                     and message.content[0].tool_name == "final_answer"
                 ):

@@ -18,8 +18,15 @@ from beeai_framework.adapters.a2a.serve.server import A2AServer, A2AServerMetada
 from beeai_framework.agents import AgentExecutionConfig
 from beeai_framework.agents.react import ReActAgent
 from beeai_framework.agents.requirement import RequirementAgent
-from beeai_framework.agents.tool_calling import ToolCallingAgent
-from beeai_framework.backend import AnyMessage, AssistantMessage, MessageTextContent, MessageToolCallContent
+from beeai_framework.agents.tool_calling import ToolCallingAgent, ToolCallingAgentStartEvent
+from beeai_framework.backend import (
+    AnyMessage,
+    AssistantMessage,
+    MessageTextContent,
+    MessageToolCallContent,
+    ToolMessage,
+    UserMessage,
+)
 from beeai_framework.emitter import Emitter
 from beeai_framework.errors import AbortError
 from beeai_framework.memory import UnconstrainedMemory
@@ -456,3 +463,32 @@ async def test_runnable_cancel_after_run_skips_the_reply() -> None:
     assert [type(event) for event in queue.events] == [a2a_types.TaskStatusUpdateEvent]
     memory = await executor._memory_manager.get("context-task")
     assert [message.text for message in memory.messages] == ["Check Prague weather"]
+
+
+async def test_tool_calling_executor_handles_empty_messages_and_empty_content() -> None:
+    import a2a.server.tasks as a2a_server_tasks
+
+    from beeai_framework.agents.tool_calling.types import ToolCallingAgentRunState
+
+    executor = make_executor(make_agent(ToolCallingAgent))
+    queue = RecordingQueue()
+    context = make_context()
+    updater = a2a_server_tasks.TaskUpdater(queue, context.task_id, context.context_id)  # type: ignore[arg-type]
+    emitter = Emitter.root().child(namespace=["test", "a2a", "executor"])
+    await executor._process_events(emitter, context, updater)
+
+    memory = UnconstrainedMemory()
+    state = ToolCallingAgentRunState(memory=memory, iteration=1)
+
+    # Empty memory on first event should not raise IndexError
+    await emitter.emit("start", ToolCallingAgentStartEvent(state=state))
+
+    # Subsequent messages with empty content should not raise IndexError
+    await memory.add(UserMessage("hello"))
+    await emitter.emit("start", ToolCallingAgentStartEvent(state=state))
+
+    await memory.add(AssistantMessage([]))
+    await memory.add(ToolMessage([]))
+    await emitter.emit("success", ToolCallingAgentStartEvent(state=state))
+
+    assert len(queue.events) == 2
