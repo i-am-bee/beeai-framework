@@ -523,3 +523,74 @@ describe("RequirementAgent requirements after a text reply that is not a final a
     }
   });
 });
+
+describe("RequirementAgent iterationErrorCounter reset", () => {
+  class FailingTool extends Tool {
+    name = "flaky";
+    description = "Always fails";
+    emitter = Emitter.root.child<ToolEvents>({ namespace: ["tool", "flaky"], creator: this });
+    inputSchema() {
+      return z.object({ step: z.number() });
+    }
+    async _run(): Promise<StringToolOutput> {
+      throw new Error("boom");
+    }
+  }
+
+  it("resets maxRetriesPerStep on each iteration while still enforcing totalMaxRetries", async () => {
+    const tool = new FailingTool();
+    const call = (toolName: string, id: string, input: object) =>
+      new ChatModelOutput([
+        new AssistantMessage([{ type: "tool-call", toolName, toolCallId: id, input }]),
+      ]);
+    const model = new ScriptedModel();
+    vi.spyOn(model, "_create")
+      .mockResolvedValueOnce(call("flaky", "call_1", { step: 1 }))
+      .mockResolvedValueOnce(call("flaky", "call_2", { step: 2 }))
+      .mockResolvedValueOnce(call("flaky", "call_3", { step: 3 }))
+      .mockResolvedValueOnce(call("final_answer", "call_4", { response: "recovered" }));
+
+    const agent = new RequirementAgent({
+      llm: model,
+      tools: [tool],
+      execution: { maxRetriesPerStep: 1, totalMaxRetries: 3 },
+    });
+    try {
+      const output = await agent.run({ prompt: "try flaky tool" });
+      expect(output.result.text).toBe("recovered");
+      expect(output.state.steps.filter((s) => s.error).length).toBe(3);
+    } finally {
+      agent.destroy();
+      model.destroy();
+      tool.emitter.destroy();
+    }
+  });
+
+  it("still enforces totalMaxRetries across iterations", async () => {
+    const tool = new FailingTool();
+    const call = (toolName: string, id: string, input: object) =>
+      new ChatModelOutput([
+        new AssistantMessage([{ type: "tool-call", toolName, toolCallId: id, input }]),
+      ]);
+    const model = new ScriptedModel();
+    vi.spyOn(model, "_create")
+      .mockResolvedValueOnce(call("flaky", "call_1", { step: 1 }))
+      .mockResolvedValueOnce(call("flaky", "call_2", { step: 2 }))
+      .mockResolvedValueOnce(call("flaky", "call_3", { step: 3 }));
+
+    const agent = new RequirementAgent({
+      llm: model,
+      tools: [tool],
+      execution: { maxRetriesPerStep: 1, totalMaxRetries: 2 },
+    });
+    try {
+      await expect(agent.run({ prompt: "try flaky tool" })).rejects.toThrow(
+        "Maximal amount of global retries (2) has been reached.",
+      );
+    } finally {
+      agent.destroy();
+      model.destroy();
+      tool.emitter.destroy();
+    }
+  });
+});
