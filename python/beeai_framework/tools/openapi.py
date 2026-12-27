@@ -456,13 +456,21 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
             response = await client.get(open_api_url)
             response.raise_for_status()
 
-            content_type = response.headers.get("Content-Type", "")
-            if "yaml" in content_type:
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "yaml" in content_type or "yml" in content_type:
                 import yaml
 
                 content = yaml.safe_load(response.text)
             else:
-                content = response.json()
+                try:
+                    content = response.json()
+                except ValueError:
+                    import yaml
+
+                    parsed = yaml.safe_load(response.text)
+                    if not isinstance(parsed, dict):
+                        raise
+                    content = parsed
 
             return cls.from_schema(content, api_url=api_url)
 
