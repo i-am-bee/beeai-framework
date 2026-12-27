@@ -302,6 +302,103 @@ describe("@Cache decorator", () => {
     });
   });
 
+  it("Does not cache a rejected promise", async () => {
+    class A {
+      calls = 0;
+
+      @Cache()
+      async connect() {
+        this.calls += 1;
+        if (this.calls === 1) {
+          throw new Error("transient failure");
+        }
+        return this.calls;
+      }
+    }
+
+    const a = new A();
+    await expect(a.connect()).rejects.toThrow("transient failure");
+    await expect(a.connect()).resolves.toBe(2);
+    await expect(a.connect()).resolves.toBe(2);
+    expect(a.calls).toBe(2);
+  });
+
+  it("Shares one in-flight call and retries after it rejects", async () => {
+    let rejectFirst!: (error: Error) => void;
+    const fn = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce(2);
+    const cached = CacheFn.create(fn);
+
+    const first = cached();
+    const second = cached();
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    rejectFirst(new Error("transient failure"));
+    await expect(first).rejects.toThrow("transient failure");
+    await expect(second).rejects.toThrow("transient failure");
+
+    await expect(cached()).resolves.toBe(2);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("Does not evict a newer entry when an older call rejects", async () => {
+    let rejectFirst!: (error: Error) => void;
+    class A {
+      calls = 0;
+
+      @Cache()
+      connect(): Promise<number> {
+        this.calls += 1;
+        if (this.calls === 1) {
+          return new Promise((_, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve(this.calls);
+      }
+    }
+
+    const a = new A();
+    const first = a.connect();
+    Cache.getInstance(a, "connect").clear();
+    await expect(a.connect()).resolves.toBe(2);
+
+    rejectFirst(new Error("transient failure"));
+    await expect(first).rejects.toThrow("transient failure");
+
+    await expect(a.connect()).resolves.toBe(2);
+    expect(a.calls).toBe(2);
+  });
+
+  it("Does not cache a rejected thenable", async () => {
+    let calls = 0;
+    const fn = vi.fn(() => {
+      calls += 1;
+      const current = calls;
+      return {
+        then(onFulfilled: (value: number) => void, onRejected: (error: Error) => void) {
+          if (current === 1) {
+            onRejected(new Error("transient failure"));
+          } else {
+            onFulfilled(current);
+          }
+        },
+      };
+    });
+    const cached = CacheFn.create(fn);
+
+    await expect(cached()).rejects.toThrow("transient failure");
+    await expect(cached()).resolves.toBe(2);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
   describe("CacheFn", () => {
     it("Caches", () => {
       const fn = vi.fn((input) => input);

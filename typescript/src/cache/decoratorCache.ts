@@ -137,6 +137,18 @@ export function Cache(_options?: Partial<CacheDecoratorOptions>) {
           expiresAt: Date.now() + (ctx.options.ttl ?? Infinity),
           data: result,
         });
+        if (result != null && typeof result.then === "function") {
+          // Do not cache failures: evict the entry once the promise rejects so
+          // the next call retries instead of re-throwing the same error.
+          // The identity check avoids evicting a newer entry stored for the
+          // same key in the meantime. The rejection still propagates to the
+          // caller through the returned promise.
+          Promise.resolve(result).catch(() => {
+            if (ctx.cache.get(inputHash)?.data === result) {
+              ctx.cache.delete(inputHash);
+            }
+          });
+        }
       }
       return ctx.cache.get(inputHash)!.data;
     };
