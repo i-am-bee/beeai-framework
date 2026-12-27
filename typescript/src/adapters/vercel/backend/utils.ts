@@ -5,7 +5,6 @@
 
 import { CustomMessage, Role, UserMessage } from "@/backend/message.js";
 import { isPlainObject, isString, isTruthy } from "remeda";
-import { getProp } from "@/internals/helpers/object.js";
 import { TextPart, LanguageModelUsage, ToolCallPart } from "ai";
 import { z } from "zod";
 import { parseEnv } from "@/internals/env.js";
@@ -57,14 +56,21 @@ function unmaskCustomMessage(msg: Record<string, any>) {
   }
 }
 
+function isJsonContentType(headers?: HeadersInit): boolean {
+  if (!headers) {
+    return false;
+  }
+  const contentType = new Headers(headers).get("content-type");
+  if (!contentType) {
+    return false;
+  }
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
+  return mediaType === "application/json" || mediaType.endsWith("+json");
+}
+
 export function vercelFetcher(customFetch?: typeof fetch): typeof fetch {
   return async (url, options) => {
-    if (
-      options &&
-      isString(options.body) &&
-      (getProp(options.headers, ["content-type"]) === "application/json" ||
-        getProp(options.headers, ["Content-Type"]) === "application/json")
-    ) {
+    if (options && isString(options.body) && isJsonContentType(options.headers)) {
       const body = JSON.parse(options.body);
       if (isPlainObject(body) && Array.isArray(body.messages)) {
         body.messages.forEach((msg) => {
