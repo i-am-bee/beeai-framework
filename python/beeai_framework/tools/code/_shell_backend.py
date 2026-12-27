@@ -90,7 +90,10 @@ class LocalShellBackend(ShellBackend):
                 stderr=asyncio.subprocess.PIPE,
                 **session_options,
             )
-        except FileNotFoundError as e:
+        except (FileNotFoundError, NotADirectoryError) as e:
+            # An invalid `cwd` raises the same errors as a missing command.
+            if cwd is not None and not os.path.isdir(cwd):
+                raise ToolError(f"Working directory not found: {cwd!r}") from e
             raise ToolError(f"Command not found: {command[0]!r}") from e
 
         stdin_bytes = input_text.encode() if input_text is not None else None
