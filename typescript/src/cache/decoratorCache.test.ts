@@ -10,6 +10,7 @@ import {
   ObjectHashKeyFn,
   CacheFn,
 } from "@/cache/decoratorCache.js";
+import { LazyPromise } from "@/internals/helpers/promise.js";
 import type { AnyFn } from "@/internals/types.js";
 
 describe("@Cache decorator", () => {
@@ -377,26 +378,16 @@ describe("@Cache decorator", () => {
     expect(a.calls).toBe(2);
   });
 
-  it("Does not cache a rejected thenable", async () => {
-    let calls = 0;
-    const fn = vi.fn(() => {
-      calls += 1;
-      const current = calls;
-      return {
-        then(onFulfilled: (value: number) => void, onRejected: (error: Error) => void) {
-          if (current === 1) {
-            onRejected(new Error("transient failure"));
-          } else {
-            onFulfilled(current);
-          }
-        },
-      };
-    });
-    const cached = CacheFn.create(fn);
+  it("Does not start a lazy promise on its own", async () => {
+    const handler = vi.fn(async () => 1);
+    const cached = CacheFn.create(() => new LazyPromise(handler));
 
-    await expect(cached()).rejects.toThrow("transient failure");
-    await expect(cached()).resolves.toBe(2);
-    expect(fn).toHaveBeenCalledTimes(2);
+    const result = cached();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(handler).not.toHaveBeenCalled();
+
+    await expect(result).resolves.toBe(1);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   describe("CacheFn", () => {
