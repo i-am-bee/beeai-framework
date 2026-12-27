@@ -34,6 +34,8 @@ from beeai_framework.adapters.litellm.chat import (
 from beeai_framework.adapters.openai.backend.chat import OpenAIChatModel
 from beeai_framework.adapters.vertexai.backend.chat import VertexAIChatModel
 from beeai_framework.backend.constants import ProviderName
+from beeai_framework.backend.errors import ChatModelError
+from beeai_framework.backend.events import ChatModelNewTokenEvent
 from beeai_framework.backend.message import (
     AssistantMessage,
     MessageReasoningContent,
@@ -1262,3 +1264,66 @@ class TestClaudeOnCloudProvidersForcedToolChoice:
         model = self._make("bedrock", "us.anthropic.claude-opus-5-5-v1:0", tool_choice_support={"required", "auto"})
 
         assert model._tool_choice_support == {"required", "auto"}
+
+
+class _FakeLiteLLMStream:
+    """Like LiteLLM's stream wrapper, it stays open until `aclose` is called."""
+
+    def __init__(self, *, fail_after: int | None = None) -> None:
+        self.read = 0
+        self.closed = False
+        self._fail_after = fail_after
+
+    def __aiter__(self) -> "_FakeLiteLLMStream":
+        return self
+
+    async def __anext__(self) -> ModelResponseStream:
+        if self.read == self._fail_after:
+            raise RuntimeError("connection lost")
+        if self.read == 5:
+            raise StopAsyncIteration
+        self.read += 1
+        return ModelResponseStream(
+            id="chatcmpl-stream-close",
+            model="test-model",
+            choices=[StreamingChoices(index=0, delta=Delta(content=f"{self.read} ", role="assistant"))],
+        )
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class TestStreamIsClosed:
+    @staticmethod
+    def _use_stream(monkeypatch: pytest.MonkeyPatch, stream: _FakeLiteLLMStream) -> None:
+        async def fake_acompletion(**kwargs: Any) -> _FakeLiteLLMStream:
+            return stream
+
+        monkeypatch.setattr("beeai_framework.adapters.litellm.chat.acompletion", fake_acompletion)
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_when_a_listener_aborts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stream = _FakeLiteLLMStream()
+        self._use_stream(monkeypatch, stream)
+
+        def stop_early(data: ChatModelNewTokenEvent, _: Any) -> None:
+            if stream.read == 2:
+                data.abort()
+
+        response = await DummyLiteLLMChatModel().run([UserMessage("hi")], stream=True).on("new_token", stop_early)
+
+        assert response.get_text_content() == "1 2 "
+        assert stream.read == 2
+        assert stream.closed
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_when_the_stream_fails(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        stream = _FakeLiteLLMStream(fail_after=2)
+        self._use_stream(monkeypatch, stream)
+
+        with pytest.raises(ChatModelError):
+            await DummyLiteLLMChatModel().run([UserMessage("hi")], stream=True)
+
+        assert stream.closed
