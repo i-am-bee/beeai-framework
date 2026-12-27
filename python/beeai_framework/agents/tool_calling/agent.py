@@ -113,18 +113,17 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
         await state.memory.add(SystemMessage(self._templates.system.render()))
         await state.memory.add_many(self.memory.messages)
 
+        new_messages: list[AnyMessage] = []
         if isinstance(input, list):
-            await state.memory.add_many(input)
-
-        user_message: UserMessage | None = None
-        if isinstance(input, str) and input:
+            new_messages.extend(input)
+        elif input:
             task_input = ToolCallingAgentTaskPromptInput(
                 prompt=input,
                 context=kwargs.get("backstory"),
                 expected_output=expected_output if isinstance(expected_output, str) else None,
             )
-            user_message = UserMessage(self._templates.task.render(task_input))
-            await state.memory.add(user_message)
+            new_messages.append(UserMessage(self._templates.task.render(task_input)))
+        await state.memory.add_many(new_messages)
 
         global_retries_counter = RetryCounter(
             error_type=AgentError,
@@ -274,8 +273,7 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
         if self._save_intermediate_steps:
             await self.memory.replace(state.memory.messages[1:])
         else:
-            if user_message is not None:
-                await self.memory.add(user_message)
+            await self.memory.add_many(new_messages)
             await self.memory.add_many(extract_last_tool_exchange(state.memory))
 
         return ToolCallingAgentOutput(output=[state.result], output_structured=state.result, state=state)
