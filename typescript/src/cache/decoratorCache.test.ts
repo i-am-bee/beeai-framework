@@ -10,6 +10,7 @@ import {
   ObjectHashKeyFn,
   CacheFn,
 } from "@/cache/decoratorCache.js";
+import { LazyPromise } from "@/internals/helpers/promise.js";
 import type { AnyFn } from "@/internals/types.js";
 
 describe("@Cache decorator", () => {
@@ -300,6 +301,93 @@ describe("@Cache decorator", () => {
       expiresAt: Infinity,
       data: expect.any(Promise),
     });
+  });
+
+  it("Does not cache a rejected promise", async () => {
+    class A {
+      calls = 0;
+
+      @Cache()
+      async connect() {
+        this.calls += 1;
+        if (this.calls === 1) {
+          throw new Error("transient failure");
+        }
+        return this.calls;
+      }
+    }
+
+    const a = new A();
+    await expect(a.connect()).rejects.toThrow("transient failure");
+    await expect(a.connect()).resolves.toBe(2);
+    await expect(a.connect()).resolves.toBe(2);
+    expect(a.calls).toBe(2);
+  });
+
+  it("Shares one in-flight call and retries after it rejects", async () => {
+    let rejectFirst!: (error: Error) => void;
+    const fn = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirst = reject;
+          }),
+      )
+      .mockResolvedValueOnce(2);
+    const cached = CacheFn.create(fn);
+
+    const first = cached();
+    const second = cached();
+    expect(fn).toHaveBeenCalledTimes(1);
+
+    rejectFirst(new Error("transient failure"));
+    await expect(first).rejects.toThrow("transient failure");
+    await expect(second).rejects.toThrow("transient failure");
+
+    await expect(cached()).resolves.toBe(2);
+    expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  it("Does not evict a newer entry when an older call rejects", async () => {
+    let rejectFirst!: (error: Error) => void;
+    class A {
+      calls = 0;
+
+      @Cache()
+      connect(): Promise<number> {
+        this.calls += 1;
+        if (this.calls === 1) {
+          return new Promise((_, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve(this.calls);
+      }
+    }
+
+    const a = new A();
+    const first = a.connect();
+    Cache.getInstance(a, "connect").clear();
+    await expect(a.connect()).resolves.toBe(2);
+
+    rejectFirst(new Error("transient failure"));
+    await expect(first).rejects.toThrow("transient failure");
+
+    await expect(a.connect()).resolves.toBe(2);
+    expect(a.calls).toBe(2);
+  });
+
+  it("Does not start a lazy promise on its own", async () => {
+    const handler = vi.fn(async () => 1);
+    const cached = CacheFn.create(() => new LazyPromise(handler));
+
+    const result = cached();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(handler).not.toHaveBeenCalled();
+
+    await expect(result).resolves.toBe(1);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   describe("CacheFn", () => {
