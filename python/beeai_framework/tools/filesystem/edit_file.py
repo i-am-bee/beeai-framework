@@ -29,10 +29,13 @@ class FileEditToolInput(BaseModel):
     # overwrite mode
     content: str | None = Field(default=None, description="Full new content. Required for mode='overwrite'.")
     # replace mode
-    old: str | None = Field(default=None, description="Exact text to find. Required for mode='replace'.")
+    old: str | None = Field(
+        default=None, description="Exact text to find. Required for mode='replace' and must not be empty."
+    )
     new: str | None = Field(default=None, description="Replacement text. Required for mode='replace'.")
     expected_occurrences: int = Field(
         default=1,
+        ge=0,
         description=(
             "Expected number of times `old` appears. Replace fails without writing if the count differs, "
             "preventing the most common agent edit footgun (silent over-matching)."
@@ -89,6 +92,9 @@ class FileEditTool(Tool[FileEditToolInput, ToolRunOptions, JSONToolOutput[dict[s
         else:  # replace
             if input.old is None or input.new is None:
                 raise ToolInputValidationError("`old` and `new` are required for mode='replace'")
+            if not input.old:
+                # An empty text matches between every character, so the replace would corrupt the file.
+                raise ToolInputValidationError("`old` must not be empty for mode='replace'")
             occurrences = original.count(input.old)
             if occurrences != input.expected_occurrences:
                 raise ToolError(
