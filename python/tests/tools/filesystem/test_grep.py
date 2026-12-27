@@ -185,6 +185,34 @@ async def test_stdlib_fallback(tool: GrepTool, fs_tree: Path, monkeypatch: pytes
     assert "c.txt" in matched_paths
 
 
+_LINE_END_CASES = [(r"\s$", [2]), (r"[^a-z]$", [2]), (r"^$", [3]), (r"clean$", [1])]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("rg") is None, reason="ripgrep not installed")
+@pytest.mark.parametrize("pattern,expected", _LINE_END_CASES)
+async def test_ripgrep_line_end_patterns(tool: GrepTool, tmp_path: Path, pattern: str, expected: list[int]) -> None:
+    (tmp_path / "a.txt").write_text("clean\ntrailing \n\nend\n", encoding="utf-8")
+    data = (await tool.run({"pattern": pattern, "root": str(tmp_path)})).to_json_safe()
+    assert data["used_ripgrep"] is True
+    assert [m["line"] for m in data["matches"]] == expected
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pattern,expected", _LINE_END_CASES)
+async def test_stdlib_line_end_patterns_match_ripgrep(
+    tool: GrepTool, tmp_path: Path, pattern: str, expected: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The newline is not part of the line, so `\\s$` must only match real trailing whitespace."""
+    monkeypatch.setattr("shutil.which", lambda _: None)
+    (tmp_path / "a.txt").write_text("clean\ntrailing \n\nend\n", encoding="utf-8")
+    data = (await tool.run({"pattern": pattern, "root": str(tmp_path)})).to_json_safe()
+    assert data["used_ripgrep"] is False
+    assert [m["line"] for m in data["matches"]] == expected
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_case_insensitive_stdlib(tool: GrepTool, fs_tree: Path, monkeypatch: pytest.MonkeyPatch) -> None:
