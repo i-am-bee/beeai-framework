@@ -34,6 +34,33 @@ export abstract class BaseMemory<TState = unknown> extends Serializable<TState> 
     }
   }
 
+  /** Replaces the stored history. If the new messages cannot be stored, puts the current ones back and rethrows. */
+  async replace(messages: Iterable<Message> | AsyncIterable<Message>) {
+    // The source can be a live view of this memory, so read it before the reset.
+    const next: Message[] = [];
+    for await (const msg of messages) {
+      next.push(msg);
+    }
+
+    const restore = this.checkpoint();
+    this.reset();
+    try {
+      await this.addMany(next);
+    } catch (error) {
+      await restore();
+      throw error;
+    }
+  }
+
+  /** Returns a function that puts the current history back. Override it if adding the messages again can fail. */
+  protected checkpoint(): () => void | Promise<void> {
+    const previous = [...this.messages];
+    return async () => {
+      this.reset();
+      await this.addMany(previous);
+    };
+  }
+
   async deleteMany(messages: Iterable<Message> | AsyncIterable<Message>) {
     // A live history iterator must finish selecting before deletions change its source.
     const selected: Message[] = [];

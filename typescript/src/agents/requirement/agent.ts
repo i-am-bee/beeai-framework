@@ -159,8 +159,7 @@ export class RequirementAgent extends BaseAgent<
 
       // Update memory
       if (this.input.saveIntermediateSteps) {
-        this.memory.reset();
-        await this.memory.addMany(finalState.memory.messages);
+        await this.memory.replace(finalState.memory.messages);
       } else {
         await this.memory.addMany(newMessages);
         // Keep the complete final exchange: parallel calls produce one tool message per result.
