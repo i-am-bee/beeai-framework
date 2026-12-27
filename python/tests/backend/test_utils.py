@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from jsonref import JsonRefError
 from pydantic import BaseModel, ValidationError
 from syrupy.assertion import SnapshotAssertion
 
@@ -79,6 +81,16 @@ def test_inline_schema_refs_non_recursive() -> None:
         "type": "object",
         "properties": {"point": {"type": "object", "properties": {"x": {"type": "number"}}}},
     }
+
+
+@pytest.mark.unit
+def test_inline_schema_refs_requires_a_self_contained_schema(tmp_path: Path) -> None:
+    other = tmp_path / "point.json"
+    other.write_text('{"type": "object"}')
+    schema = {"type": "object", "properties": {"point": {"$ref": other.as_uri()}}, "$defs": {}}
+
+    with pytest.raises(JsonRefError, match="Only references within the schema are supported"):
+        inline_schema_refs(schema)
 
 
 @pytest.mark.unit
