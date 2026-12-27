@@ -180,6 +180,7 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
                 state.memory.messages,
                 tools=tools,
                 tool_choice=("required" if len(tools) > 1 else tools[0]) if final_answer_as_tool else "auto",
+                max_retries=run_config.max_retries_per_step,
             )
 
             text_messages = response.get_text_messages()
