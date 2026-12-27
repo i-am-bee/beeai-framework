@@ -9,7 +9,7 @@ from contextlib import (
 )
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel
 
 from beeai_framework.agents import AgentExecutionConfig, BaseAgent
 from beeai_framework.backend import Role, UserMessage
@@ -23,6 +23,7 @@ from beeai_framework.tools.tool import AnyTool, Tool
 from beeai_framework.tools.types import ToolOutput
 from beeai_framework.utils.cloneable import Cloneable
 from beeai_framework.utils.funcs import identity
+from beeai_framework.utils.models import JSONSchemaModel
 from beeai_framework.utils.strings import CustomJsonDump, to_json_serializable
 from beeai_framework.utils.types import MaybeAsync
 
@@ -257,6 +258,12 @@ def _tool_factory(
 
     class CustomToolSchema(tool.input_schema):  # type: ignore
         def model_dump_one_level(self) -> dict[str, Any]:
+            if isinstance(self, JSONSchemaModel | RootModel):
+                # `run` validates the input again, possibly against a newly generated class that rejects nested
+                # instances of this one. Pass plain data without unset fields, as in a direct call of the tool.
+                # pyrefly: ignore [missing-attribute]
+                return self.model_dump(exclude_unset=True)
+
             kwargs: dict[str, Any] = {}
             for field_name in self.__class__.model_fields:
                 kwargs[field_name] = getattr(self, field_name)

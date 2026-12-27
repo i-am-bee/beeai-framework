@@ -4,7 +4,9 @@
 import importlib
 from collections.abc import Awaitable, Callable
 from typing import Any
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 pytest.importorskip("mcp", reason="Optional module [mcp] not installed.")
@@ -16,8 +18,10 @@ from beeai_framework.context import RunContext
 from beeai_framework.emitter import Emitter
 from beeai_framework.tools import ToolError
 from beeai_framework.tools.mcp.utils.compat import MCP_V2, get_field
+from beeai_framework.tools.openapi import OpenAPITool
 from beeai_framework.tools.tool import Tool
 from beeai_framework.tools.types import StringToolOutput, ToolRunOptions
+from beeai_framework.utils.models import JSONSchemaModel
 from beeai_framework.utils.strings import to_safe_word
 
 
@@ -68,6 +72,51 @@ class FailingToolNoContext(Tool[DummyInput, ToolRunOptions, StringToolOutput]):
         raise RuntimeError("unexpected failure")
 
 
+class NestedInput(BaseModel):
+    item: DummyInput
+    note: str | None = None
+
+
+class NestedInputTool(Tool[NestedInput, ToolRunOptions, StringToolOutput]):
+    name = "nested_input_tool"
+    description = "Takes a nested model"
+    input_schema = NestedInput
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.received: list[NestedInput] = []
+
+    def _create_emitter(self) -> Emitter:
+        return Emitter.root().child(namespace=["tool", "custom", to_safe_word(self.name)], creator=self)
+
+    async def _run(self, input: NestedInput, options: Any, context: RunContext) -> StringToolOutput:
+        self.received.append(input)
+        return StringToolOutput("ok")
+
+
+class JSONSchemaTool(Tool[BaseModel, ToolRunOptions, StringToolOutput]):
+    """Generates its input model from a JSON schema on every access, like `OpenAPITool` and `MCPTool`."""
+
+    name = "json_schema_tool"
+    description = "Takes a JSON schema input"
+
+    def __init__(self, schema: dict[str, Any]) -> None:
+        super().__init__()
+        self._schema = schema
+        self.received: list[dict[str, Any]] = []
+
+    @property
+    def input_schema(self) -> type[BaseModel]:
+        return JSONSchemaModel.create(self.name, self._schema)
+
+    def _create_emitter(self) -> Emitter:
+        return Emitter.root().child(namespace=["tool", "custom", to_safe_word(self.name)], creator=self)
+
+    async def _run(self, input: BaseModel, options: Any, context: RunContext) -> StringToolOutput:
+        self.received.append(input.model_dump(exclude_unset=True))
+        return StringToolOutput("ok")
+
+
 class TestToolFactory:
     @pytest.mark.asyncio
     @pytest.mark.unit
@@ -81,6 +130,90 @@ class TestToolFactory:
         assert len(result.content) == 1
         assert isinstance(result.content[0], TextContent)
         assert result.content[0].text == "ok"
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            pytest.param({"body": {"title": "x"}}, id="object"),
+            pytest.param({"items": [{"id": 1}, {"id": 2}]}, id="list-of-objects"),
+            pytest.param({"note": None}, id="explicit-null"),
+            pytest.param({}, id="nothing-set"),
+            pytest.param({"_id": "7"}, id="aliased-name"),
+            pytest.param({"extra": {"a": [1]}}, id="additional-property"),
+        ],
+    )
+    async def test_json_schema_tool_receives_the_arguments_as_sent(self, arguments: dict[str, Any]) -> None:
+        item = {"type": "object", "properties": {"id": {"type": "integer"}}}
+        tool = JSONSchemaTool(
+            {
+                "type": "object",
+                "properties": {
+                    "body": {
+                        "type": "object",
+                        "properties": {"title": {"type": "string"}, "assignee": {"type": "string"}},
+                    },
+                    "items": {"type": "array", "items": item},
+                    "note": {"type": ["string", "null"]},
+                    "limit": {"type": "integer", "default": 10},
+                    "_id": {"type": "string"},
+                },
+                "additionalProperties": True,
+            }
+        )
+
+        result = await run_tool(_tool_factory(tool), arguments)
+
+        assert not get_field(result, "is_error"), result.content[0].text
+        assert tool.received == [arguments]
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_openapi_tool_with_several_operations_sends_the_request(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        send = AsyncMock(return_value=httpx.Response(200, text="ok"))
+        monkeypatch.setattr(httpx.AsyncClient, "request", send)
+        schema = {"type": "object", "properties": {"title": {"type": "string"}}}
+        create = {"requestBody": {"content": {"application/json": {"schema": schema}}}}
+        tool = OpenAPITool(
+            {
+                "info": {"title": "Issues"},
+                "servers": [{"url": "http://issues.test"}],
+                "paths": {"/issues": {"get": {}, "post": create}},
+            }
+        )
+
+        result = await run_tool(_tool_factory(tool), {"path": "/issues", "method": "post", "body": {"title": "x"}})
+
+        assert not get_field(result, "is_error"), result.content[0].text
+        send.assert_awaited_once()
+        assert send.await_args is not None
+        assert "post" in str(send.await_args).lower()
+        assert "{'title': 'x'}" in str(send.await_args)
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_json_schema_tool_rejects_invalid_arguments(self) -> None:
+        tool = JSONSchemaTool(
+            {"type": "object", "properties": {"body": {"type": "object", "properties": {"id": {"type": "integer"}}}}}
+        )
+
+        with pytest.raises(Exception, match=r"body\.id"):
+            await run_tool(_tool_factory(tool), {"body": {"id": "not a number"}})
+
+        assert tool.received == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.unit
+    async def test_pydantic_tool_receives_nested_model(self) -> None:
+        tool = NestedInputTool()
+
+        result = await run_tool(_tool_factory(tool), {"item": {"value": "x"}})
+
+        assert not get_field(result, "is_error")
+        assert tool.received == [NestedInput(item=DummyInput(value="x"))]
 
     @pytest.mark.asyncio
     @pytest.mark.unit
