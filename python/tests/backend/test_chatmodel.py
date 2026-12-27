@@ -3,7 +3,7 @@
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -30,6 +30,7 @@ from beeai_framework.backend import (
     ChatModelNewTokenEvent,
     ChatModelOutput,
     CustomMessage,
+    MessageTextContent,
     MessageToolCallContent,
     UserMessage,
 )
@@ -413,6 +414,94 @@ async def test_cache_separates_response_formats_with_the_same_name(chat_messages
     assert isinstance(first.output_structured, first_schema)
     assert isinstance(second.output_structured, second_schema)
     assert await model.cache.size() == 2
+
+
+class FixedOutputModel(ChatModel):
+    """Builds a new reply for each provider call and records how often it was called."""
+
+    model_id = "fixed_output_model"
+    # pyrefly: ignore [bad-override]
+    provider_id = "ollama"
+
+    def __init__(self, create_output: Callable[[], ChatModelOutput], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._create_output = create_output
+        self.calls = 0
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create(self, input: ChatModelInput, _: RunContext) -> ChatModelOutput:
+        self.calls += 1
+        return self._create_output()
+
+    # pyrefly: ignore [bad-param-name-override]
+    async def _create_stream(self, input: ChatModelInput, _: RunContext) -> AsyncGenerator[ChatModelOutput]:
+        yield await self._create(input, _)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("stream", [False, True])
+async def test_cache_is_not_affected_by_changes_to_a_returned_output(stream: bool) -> None:
+    def create_output() -> ChatModelOutput:
+        return ChatModelOutput(
+            output=[
+                AssistantMessage(
+                    [
+                        MessageTextContent(text="Let me add the numbers."),
+                        MessageToolCallContent(id="call_1", tool_name="tool_add", args='{"a": 1, "b": 2}'),
+                    ]
+                )
+            ],
+        )
+
+    model = FixedOutputModel(create_output, cache=UnconstrainedCache())
+    # The first output comes from the provider, the others from the cache.
+    for _ in range(3):
+        result = await model.run([UserMessage("add 1 and 2")], tools=[tool_add], stream=stream)
+        assert len(result.output) == 1
+        assert result.get_text_content() == "Let me add the numbers."
+        assert [call.args for call in result.get_tool_calls()] == ['{"a": 1, "b": 2}']
+        assert "seen" not in result.output[0].meta
+
+        result.get_tool_calls()[0].args = "{}"
+        result.output[0].meta["seen"] = True
+        result.output[0].content.clear()
+        result.output.append(AssistantMessage("added by the caller"))
+
+    assert model.calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cache_is_not_affected_by_changes_to_a_structured_output() -> None:
+    answer_schema = create_model("Answer", items=(list[str], ...))
+    model = FixedOutputModel(
+        lambda: ChatModelOutput(output=[AssistantMessage("a")], output_structured=answer_schema(items=["a"])),
+        cache=UnconstrainedCache(),
+    )
+    for _ in range(3):
+        result = await model.run([UserMessage("list the items")], response_format=answer_schema)
+        assert result.output_structured == answer_schema(items=["a"])
+        result.output_structured.items.append("b")  # type: ignore
+
+    assert model.calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cache_returns_the_same_generated_tool_call_id() -> None:
+    # The ID is random. If it changed, the next request of an agent, which contains it, would miss the cache.
+    model = FixedOutputModel(
+        lambda: ChatModelOutput(output=[AssistantMessage('{"name": "tool_add", "parameters": {"a": 1, "b": 2}}')]),
+        cache=UnconstrainedCache(),
+        model_supports_tool_calling=False,
+    )
+    results = [
+        await model.run([UserMessage("add 1 and 2")], tools=[tool_add], tool_choice="required") for _ in range(3)
+    ]
+
+    assert model.calls == 1
+    assert len({result.get_tool_calls()[0].id for result in results}) == 1
 
 
 class WordStreamModel(ChatModel):
