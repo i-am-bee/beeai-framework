@@ -253,8 +253,37 @@ async def test_invalid_capacity_threshold_raises(threshold: float) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.unit
+async def test_auto_sync_waits_for_the_documented_token_threshold() -> None:
+    # sync_threshold is a share of max_tokens, not a share of dirty messages: a small history far
+    # below the threshold must not pay for real tokenization on every add.
+    calls = 0
+
+    def tokenize(msgs: list) -> int:
+        nonlocal calls
+        calls += 1
+        return 1
+
+    memory = TokenMemory(
+        max_tokens=16,
+        sync_threshold=0.25,
+        handlers={"estimate": lambda msg: 1, "tokenize": tokenize},
+    )
+    await memory.add_many([UserMessage(f"msg {i}") for i in range(3)])
+
+    # Estimated usage 3 is below max_tokens * sync_threshold = 4.
+    assert calls == 0
+    assert memory.is_dirty
+
+    # Crossing the documented threshold starts real tokenization.
+    await memory.add(UserMessage("crossing"))
+    assert calls > 0
+    assert not memory.is_dirty
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
 @pytest.mark.parametrize("automatic", [True, False])
-@pytest.mark.parametrize("threshold, max_tokens", [(1.0, 6), (0.5, 12)])
+@pytest.mark.parametrize("threshold, max_tokens", [(1.0, 6), (0.5, 8)])
 async def test_sync_enforces_budget_when_estimates_are_low(automatic: bool, threshold: float, max_tokens: int) -> None:
     memory = TokenMemory(
         max_tokens=max_tokens,
@@ -563,7 +592,8 @@ def _result(call_id: str, result: str) -> ToolMessage:
     return ToolMessage(MessageToolResultContent(tool_call_id=call_id, tool_name="fetch", result=result))
 
 
-# sync_threshold=2 never syncs, so add() alone decides; the default syncs after each add and replays eviction.
+# sync_threshold=2 never syncs, so add() alone decides; the documented threshold (max_tokens * sync_threshold)
+# is crossed within the first adds, so sync() replays eviction with synchronized counts.
 @pytest.mark.asyncio
 @pytest.mark.unit
 @pytest.mark.parametrize("sync_threshold", [2, 0.25], ids=["add", "sync"])
