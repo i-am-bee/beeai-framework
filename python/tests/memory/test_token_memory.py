@@ -244,9 +244,11 @@ async def test_reset_clears_state() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.unit
-async def test_invalid_capacity_threshold_raises() -> None:
+@pytest.mark.parametrize("threshold", [0, -0.5, 1.5])
+async def test_invalid_capacity_threshold_raises(threshold: float) -> None:
+    # 0 scales the capacity to zero and would evict the whole history on every add; TypeScript rejects it too.
     with pytest.raises(ValueError, match="capacity_threshold"):
-        TokenMemory(capacity_threshold=1.5)
+        TokenMemory(capacity_threshold=threshold)
 
 
 @pytest.mark.asyncio
