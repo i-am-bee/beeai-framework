@@ -1,11 +1,13 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import json
 from collections.abc import Callable
 from functools import cached_property
 from typing import Any
 
 from pydantic import BaseModel
+from pydantic_core import to_json
 
 from beeai_framework.backend import (
     ChatModel,
@@ -101,7 +103,7 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
     def emitter(self) -> Emitter:
         return Emitter.root().child(namespace=["middleware", "stream_tool_call"])
 
-    async def _process(self, tool_name: str, args: Any) -> None:
+    async def _process(self, tool_name: str, args: Any, *, is_complete: bool = True) -> None:
         if tool_name != self._target.name:
             return
 
@@ -113,7 +115,15 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
             return
 
         if output_structured and hasattr(output_structured, self._key):  # assumption, could be parametrized
-            output = getattr(output_structured, self._key) or ""
+            value = getattr(output_structured, self._key)
+            if value is None or isinstance(value, str):
+                output = value or ""
+            elif is_complete:
+                output = to_json(value, fallback=str).decode()
+            else:
+                # Unlike text, a partial number, list or object is not a prefix of the final one,
+                # so its deltas would not add up. Wait for the whole value.
+                return
             self._delta = output[len(self._buffer) :]
             self._buffer = output
             if not self._delta:
@@ -142,9 +152,10 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
         tool_calls = self._output.get_tool_calls()
         if tool_calls:
             for tool_call in tool_calls:
-                await self._process(tool_call.tool_name, tool_call.args)
+                await self._process(tool_call.tool_name, tool_call.args, is_complete=_is_complete_json(tool_call.args))
         else:
-            tool_call = parse_broken_json(self._output.get_text_content(), fallback={}, stream_stable=True)
+            text = self._output.get_text_content()
+            tool_call = parse_broken_json(text, fallback={}, stream_stable=True)
             if not isinstance(tool_call, dict):
                 return
 
@@ -152,7 +163,17 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
             if not isinstance(tool_call, dict):
                 return
 
-            await self._process(tool_call.get("name", ""), tool_call.get("parameters"))
+            await self._process(
+                tool_call.get("name", ""), tool_call.get("parameters"), is_complete=_is_complete_json(text)
+            )
+
+
+def _is_complete_json(text: str) -> bool:
+    try:
+        json.loads(text)
+        return True
+    except ValueError:
+        return False
 
 
 class StreamToolCallMiddlewareUpdateEvent(BaseModel):

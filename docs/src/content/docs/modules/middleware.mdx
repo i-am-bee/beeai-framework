@@ -125,7 +125,7 @@ The following parameters can be passed to the constructor:
 | Parameter         | Description                                                                 |
 |-------------------|------------------------------------------------------------------------------|
 | `target`          | The tool that we are waiting for to be called.                              |
-| `key`             | Refers to the name of the attribute in the tool's schema that we want to stream. |
+| `key`             | Refers to the name of the attribute in the tool's schema that we want to stream. Values that are not text are emitted as JSON. |
 | `match_nested`    | Whether the middleware should be applied only to the top level.              |
 | `force_streaming` | Sets the stream flag on the `ChatModel`.                                     |
 
