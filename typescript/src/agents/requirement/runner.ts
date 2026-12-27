@@ -226,6 +226,40 @@ export class RequirementAgentRunner {
     return toolResults;
   }
 
+  /**
+   * Runs the calls of one message one by one, so each call sees the steps of the calls before it.
+   *
+   * Requirements such as `maxInvocations` count finished steps, so calls that ran together would all
+   * pass a limit meant for one of them. A later call may only use a tool that is still allowed after
+   * the earlier calls and was allowed for this step.
+   */
+  protected async invokeToolCallsInOrder(
+    request: RequirementAgentRequest,
+    toolCalls: ToolCallPart[],
+  ): Promise<ToolMessage[]> {
+    // Without requirements the allowed tools cannot change between the calls, so they can run together.
+    if (toolCalls.length <= 1 || this.requirements.length === 0) {
+      return await this.invokeToolCalls(request.allowedTools, toolCalls);
+    }
+
+    const toolResults: ToolMessage[] = [];
+    let allowedTools = request.allowedTools;
+    for (const [index, toolCall] of toolCalls.entries()) {
+      if (index > 0) {
+        // A tool forced by the calls so far (e.g. `forceAfter`) applies to the next step, not here.
+        const { allowedTools: stillAllowed } = await this.reasoner.createRequest(
+          this.state,
+          false,
+          [],
+          false,
+        );
+        allowedTools = request.allowedTools.filter((tool) => stillAllowed.includes(tool));
+      }
+      toolResults.push(...(await this.invokeToolCalls(allowedTools, [toolCall])));
+    }
+    return toolResults;
+  }
+
   destroy(): void {
     this.reasoner.finalAnswer.emitter.destroy();
   }
@@ -319,7 +353,7 @@ export class RequirementAgentRunner {
       }
     }
 
-    const toolResults = await this.invokeToolCalls(request.allowedTools, toolCalls);
+    const toolResults = await this.invokeToolCallsInOrder(request, toolCalls);
     await this.state.memory.addMany([...response.messages, ...toolResults]);
 
     // Delete temporary messages
