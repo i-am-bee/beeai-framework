@@ -156,7 +156,12 @@ def _find_cyclic_refs(defs: dict[str, Any]) -> dict[str, set[str]]:
     return {name: {target for target in edges[name] if name in reach[target]} for name in defs if name in reach[name]}
 
 
+def _reject_external_ref(uri: str) -> Any:
+    raise ValueError(f"Cannot load {uri!r}. Only references within the schema are supported.")
+
+
 def inline_schema_refs(schema: dict[str, Any], *, force: bool = False) -> dict[str, Any]:
+    """Replace the references in the schema with the definitions they point to. The schema must be self-contained."""
     if schema.get("$defs") is not None or force is True:
         defs = schema.get("$defs")
         cyclic = _find_cyclic_refs(defs) if isinstance(defs, dict) else {}
@@ -171,7 +176,13 @@ def inline_schema_refs(schema: dict[str, Any], *, force: bool = False) -> dict[s
 
         # pyrefly: ignore [bad-assignment]
         schema = jsonref.replace_refs(
-            schema, base_uri="", load_on_repr=True, merge_props=True, proxies=False, lazy_load=False
+            schema,
+            base_uri="",
+            loader=_reject_external_ref,
+            load_on_repr=True,
+            merge_props=True,
+            proxies=False,
+            lazy_load=False,
         )
         defs = schema.pop("$defs", None)
 
