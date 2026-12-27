@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import subprocess
 import sys
 from contextvars import Context
 from pathlib import Path
@@ -79,6 +80,32 @@ async def test_empty_command_rejected(tool: ShellTool) -> None:
 async def test_stdin_plumbing(tool: ShellTool) -> None:
     result = await tool.run({"command": ["cat"], "input_text": "piped", "timeout_seconds": 5})
     assert result.to_json_safe()["stdout"] == "piped"
+
+
+@pytest.mark.unit
+def test_command_does_not_consume_parent_stdin() -> None:
+    script = """
+import asyncio
+import sys
+from beeai_framework.tools.code import ShellTool
+
+async def main():
+    command = [sys.executable, "-c", "import sys; print(repr(sys.stdin.read()))"]
+    result = await ShellTool().run({"command": command})
+    assert result.to_json_safe()["stdout"].strip() == "''"
+
+asyncio.run(main())
+sys.stdout.write(sys.stdin.read())
+"""
+    process = subprocess.run(
+        [sys.executable, "-c", script],
+        input="for the parent\n",
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert process.returncode == 0, process.stderr
+    assert process.stdout == "for the parent\n"
 
 
 @pytest.mark.unit
