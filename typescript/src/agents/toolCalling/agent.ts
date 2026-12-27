@@ -161,6 +161,7 @@ export class ToolCallingAgent extends BaseAgent<
         tools,
         toolChoice: forceFinalAnswer ? finalAnswerTool : tools.length > 1 ? "required" : tools[0],
         stream: false,
+        maxRetries: execution.maxRetriesPerStep,
       });
       await state.memory.addMany(response.messages);
 
