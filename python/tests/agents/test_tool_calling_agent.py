@@ -6,11 +6,13 @@ import pytest
 from beeai_framework.agents import AgentError
 from beeai_framework.agents.tool_calling.agent import ToolCallingAgent
 from beeai_framework.backend import (
+    AnyMessage,
     AssistantMessage,
     ChatModelOutput,
     MessageTextContent,
     MessageToolCallContent,
     ToolMessage,
+    UserMessage,
 )
 from beeai_framework.backend.types import ChatModelInput
 from beeai_framework.context import RunContext
@@ -142,6 +144,26 @@ async def test_conversation_is_persisted_to_memory() -> None:
         for content in message.get_tool_calls()
     ]
     assert "final_answer" in recorded_tool_calls
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("save_intermediate_steps", [True, False])
+async def test_list_input_is_persisted_to_memory(save_intermediate_steps: bool) -> None:
+    model = ScriptedChatModel([[final_answer_message("hello Nora")], [final_answer_message("Nora")]])
+    agent = ToolCallingAgent(llm=model, save_intermediate_steps=save_intermediate_steps)
+
+    messages: list[AnyMessage] = [
+        UserMessage("hi"),
+        AssistantMessage("Who are you?"),
+        UserMessage("My name is Nora"),
+    ]
+    await agent.run(messages)
+    assert agent.memory.messages[:3] == messages
+
+    await agent.run("What is my name?")
+    # The system prompt comes first, then the whole first turn in the original order.
+    assert model.inputs[1].messages[1:4] == messages
 
 
 @pytest.mark.asyncio
