@@ -9,6 +9,7 @@ from beeai_framework.agents.requirement import RequirementAgentRunState
 from beeai_framework.agents.requirement.requirements import Requirement
 from beeai_framework.agents.requirement.requirements._utils import (
     MultiTargetType,
+    ToolCallDeniedOutput,
     _assert_all_rules_found,
     _extract_targets,
     _target_seen_in,
@@ -18,7 +19,7 @@ from beeai_framework.agents.requirement.utils._tool import FinalAnswerTool
 from beeai_framework.context import RunContext, RunContextStartEvent, RunMiddlewareType
 from beeai_framework.emitter import EmitterOptions, EventMeta
 from beeai_framework.emitter.utils import create_internal_event_matcher
-from beeai_framework.tools import AnyTool, StringToolOutput
+from beeai_framework.tools import AnyTool
 from beeai_framework.utils import MaybeAsync
 from beeai_framework.utils.asynchronous import ensure_async
 from beeai_framework.utils.io import io_confirm
@@ -87,7 +88,7 @@ class AskPermissionRequirement(Requirement[RequirementAgentRunState]):
                 self._state[tool.name] = allowed
 
         if not allowed:
-            data.output = StringToolOutput("This tool is not allowed to be used.")
+            data.output = ToolCallDeniedOutput("This tool is not allowed to be used.")
 
     @run_with_context
     # pyrefly: ignore [bad-override]

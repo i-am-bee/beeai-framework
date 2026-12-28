@@ -12,6 +12,7 @@ from beeai_framework.agents.requirement.requirements import Requirement
 from beeai_framework.agents.requirement.requirements._utils import (
     MultiTargetType,
     TargetType,
+    ToolCallDeniedOutput,
     _assert_all_rules_found,
     _extract_target_name,
     _extract_targets,
@@ -144,6 +145,9 @@ class ConditionalRequirement(Generic[TInput], Requirement[TInput]):
             [step for step in state.steps if not step.error] if self._only_success_invocations else list(state.steps)
         )
         last_step_tool = steps[-1].tool if steps and steps[-1].tool is not None else None
+        # A denied call still counts as a step and an invocation, so the agent does not keep asking for the same tool.
+        # The tool did not run though, so the call must not satisfy an ordering condition.
+        last_step_executed = bool(steps) and not isinstance(steps[-1].output, ToolCallDeniedOutput)
         invocations = sum(1 if _target_seen_in(step.tool, self.source) else 0 for step in steps)
 
         def resolve(allowed: bool) -> list[Rule]:
@@ -157,7 +161,8 @@ class ConditionalRequirement(Generic[TInput], Requirement[TInput]):
                 )
 
             forced = bool(
-                _target_seen_in(last_step_tool, self._force_after) or self._force_at_step == current_step
+                (last_step_executed and _target_seen_in(last_step_tool, self._force_after))
+                or self._force_at_step == current_step
                 if allowed
                 else False
             )
@@ -181,7 +186,9 @@ class ConditionalRequirement(Generic[TInput], Requirement[TInput]):
             return resolve(False)
 
         if self._before or self._after:
-            steps_as_tool_calls: list[AnyTool | None] = [s.tool for s in steps if s.tool is not None]
+            steps_as_tool_calls: list[AnyTool | None] = [
+                s.tool for s in steps if s.tool is not None and not isinstance(s.output, ToolCallDeniedOutput)
+            ]
             after_tools_remaining = self._after.copy()
 
             for step_tool in steps_as_tool_calls:
