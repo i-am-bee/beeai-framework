@@ -5,7 +5,16 @@ import pytest
 
 from beeai_framework.agents import AgentError
 from beeai_framework.agents.tool_calling.agent import ToolCallingAgent
-from beeai_framework.backend import AssistantMessage, ToolMessage
+from beeai_framework.backend import (
+    AssistantMessage,
+    ChatModelOutput,
+    MessageTextContent,
+    MessageToolCallContent,
+    ToolMessage,
+)
+from beeai_framework.backend.types import ChatModelInput
+from beeai_framework.context import RunContext
+from beeai_framework.tools import tool
 from tests.agents._scripted import (
     ScriptedChatModel,
     final_answer_message,
@@ -150,9 +159,77 @@ async def test_cycle_in_parallel_calls_leaves_no_orphan_tool_results() -> None:
 
     await agent.run("What's the weather in Prague?")
 
-    # The second call is a cycle, so the assistant message is dropped; its tool results must go with it.
+    # The second call is a cycle and is dropped. The first one ran, so it stays with its result.
     # Chat APIs reject a tool result whose tool call is not in the conversation.
     retry_messages = model.inputs[1].messages
     call_ids = {c.id for m in retry_messages if isinstance(m, AssistantMessage) for c in m.get_tool_calls()}
     result_ids = [r.tool_call_id for m in retry_messages if isinstance(m, ToolMessage) for r in m.content]
-    assert all(result_id in call_ids for result_id in result_ids)
+    assert call_ids == {"call_1"}
+    assert result_ids == ["call_1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cycle_keeps_the_calls_that_already_ran() -> None:
+    sent: list[str] = []
+
+    @tool()
+    def send_email(to: str) -> str:
+        """Send an email."""
+
+        sent.append(to)
+        return f"sent to {to}"
+
+    def call(name: str, args: dict[str, str], call_id: str) -> MessageToolCallContent:
+        return tool_call_message(name, args, call_id=call_id).get_tool_calls()[0]
+
+    class EmailModel(ScriptedChatModel):
+        """Sends the email unless the conversation shows that it was sent."""
+
+        async def _create(self, input: ChatModelInput, run: RunContext) -> ChatModelOutput:
+            self.inputs.append(input)
+            results = [r.result for m in input.messages if isinstance(m, ToolMessage) for r in m.get_tool_results()]
+            if "sent to a@example.com" in results:
+                return ChatModelOutput(output=[final_answer_message("Done.")])
+            index = len(self.inputs)
+            return ChatModelOutput(
+                output=[
+                    AssistantMessage(
+                        [
+                            MessageTextContent(text="Sending the email."),
+                            call("send_email", {"to": "a@example.com"}, f"email_{index}"),
+                            call("weather_tool", {"city": "Prague"}, f"weather_{index}_1"),
+                            call("weather_tool", {"city": "Prague"}, f"weather_{index}_2"),
+                        ]
+                    )
+                ]
+            )
+
+    model = EmailModel([])
+    model.allow_parallel_tool_calls = True
+    agent = ToolCallingAgent(llm=model, tools=[weather_tool, send_email])
+
+    await agent.run("Email a@example.com the weather in Prague.")
+
+    assert sent == ["a@example.com"]
+    kept = [m for m in model.inputs[1].messages if isinstance(m, AssistantMessage)]
+    assert [[c.id for c in m.get_tool_calls()] for m in kept] == [["email_1", "weather_1_1"]]
+    assert kept[0].text == "Sending the email."
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_cycle_on_the_first_call_drops_the_whole_step() -> None:
+    model = ScriptedChatModel(
+        [
+            [tool_call_message("weather_tool", {"city": "Prague"}, call_id="call_1")],
+            [tool_call_message("weather_tool", {"city": "Prague"}, call_id="call_2")],
+            [final_answer_message("It is sunny.")],
+        ]
+    )
+    agent = ToolCallingAgent(llm=model, tools=[weather_tool])
+
+    await agent.run("What's the weather in Prague?")
+
+    calls = [c.id for m in model.inputs[2].messages if isinstance(m, AssistantMessage) for c in m.get_tool_calls()]
+    assert calls == ["call_1"]
