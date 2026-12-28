@@ -112,4 +112,70 @@ describe("SQLTool", () => {
       { id: 2, name: "Jane Doe" },
     ]);
   });
+
+  describe("Single statement", () => {
+    const run = async (dialect: "postgres" | "mssql", query: string) => {
+      mockSequelize.query.mockResolvedValueOnce([[{ id: 1 }]]);
+      const tool = new SQLTool({ provider: dialect, connection: { dialect, logging: false } });
+      vi.spyOn(tool as any, "connection").mockResolvedValue(mockSequelize as unknown as Sequelize);
+      const { result } = await tool.run({ action: "QUERY", query });
+      mockSequelize.query.mockReset();
+      return result;
+    };
+
+    it.each([
+      "SELECT 1; DELETE FROM users",
+      "select 1;delete from users;",
+      "SHOW search_path; DROP TABLE users",
+      "SELECT 'a'; DELETE FROM users WHERE name = 'b'",
+      "SELECT ''';'; DELETE FROM users",
+      "SELECT E'\\''; DELETE FROM users; --'",
+      "SELECT $$'$$; DELETE FROM users; SELECT $$'$$",
+      "SELECT 1 /* ' */; DELETE FROM users /* ' */",
+      "SELECT 1 -- '\n; DELETE FROM users -- '",
+      `SELECT 1 AS "'"; DELETE FROM users WHERE name = "'"`,
+      "SELECT * INTO copy FROM users",
+    ])("Rejects %j", async (query) => {
+      expect(await run("postgres", query)).toMatchObject({
+        success: false,
+        error: expect.stringContaining("Only a single SELECT statement is allowed"),
+      });
+    });
+
+    it.each([
+      "SELECT 1; DELETE FROM users",
+      "SELECT 1 DELETE FROM users",
+      "SELECT 1DELETE FROM users",
+      "SELECT 1e5DELETE FROM users",
+      "SELECT $1DELETE FROM users",
+      "SELECT 'a'DELETE FROM users",
+      "SELECT [a]DELETE FROM users",
+      "SELECT [a]]'] DELETE FROM users WHERE name = [b]]']",
+      "SELECT 1\nEXEC sp_configure",
+      "SELECT 1 /* /* */ ' */ DELETE FROM users --'",
+      "SELECT 1 MERGE users USING other ON 1 = 1 WHEN MATCHED THEN DELETE",
+      "SELECT * INTO copy FROM users",
+    ])("Rejects %j in SQL Server", async (query) => {
+      expect(await run("mssql", query)).toMatchObject({
+        success: false,
+        error: expect.stringContaining("Only a single SELECT statement is allowed"),
+      });
+    });
+
+    it.each([
+      ["postgres", "SELECT * FROM users;"],
+      ["postgres", "  SELECT * FROM users ; \n;"],
+      ["postgres", "SELECT * FROM users WHERE note = 'first; it''s \"second\"; into'"],
+      ["postgres", `SELECT "a;b" FROM users`],
+      ["postgres", "SELECT id -- the key\nFROM users"],
+      ["postgres", "SELECT name FROM users WHERE name ~ '^a$' AND id = 1"],
+      ["postgres", "SELECT created, deleted FROM audit_update ORDER BY id DESC"],
+      ["mssql", "SELECT TOP 5 [update], [set] FROM [dbo].[users];"],
+      ["mssql", "SELECT [a]];update] FROM users"],
+      ["mssql", "SELECT last_update, delete1 FROM users WHERE action = 'DELETE; DROP'"],
+      ["mssql", "SELECT a.id FROM a INNER MERGE JOIN b ON a.id = b.id"],
+    ] as const)("Accepts a single statement (%s): %j", async (dialect, query) => {
+      expect(await run(dialect, query)).toMatchObject({ success: true, results: [{ id: 1 }] });
+    });
+  });
 });

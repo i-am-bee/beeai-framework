@@ -35,6 +35,23 @@ export const SQLToolAction = {
 
 export class SQLToolOutput extends JSONToolOutput<any> {}
 
+/**
+ * Reserved words that start a statement which changes data, schema or the session in SQL Server.
+ * MERGE is missing on purpose: it is also a join hint, and the statement always contains one of these.
+ */
+const MSSQL_STATEMENT_KEYWORDS = new Set(
+  (
+    "ADD ALTER BACKUP CHECKPOINT COMMIT CREATE DBCC DELETE DENY DROP EXEC EXECUTE GRANT INSERT KILL " +
+    "RECONFIGURE RESTORE REVERT REVOKE ROLLBACK SAVE SET SETUSER SHUTDOWN TRIGGER TRUNCATE UPDATE " +
+    "UPDATETEXT USE WAITFOR WRITETEXT"
+  ).split(" "),
+);
+
+/**
+ * Runs the queries that the model writes. Only a single SELECT, SHOW or DESC statement is accepted.
+ * That is a check of the query text: a SELECT can still call a function that writes, so connect with
+ * a database user that has only the permissions the agent needs.
+ */
 export class SQLTool extends Tool<SQLToolOutput, ToolOptions, ToolRunOptions> {
   name = "SQLTool";
 
@@ -154,6 +171,13 @@ export class SQLTool extends Tool<SQLToolOutput, ToolOptions, ToolRunOptions> {
         error: "Invalid query. Only SELECT queries are allowed.",
       });
     }
+    if (!this.isSingleStatement(query)) {
+      return new JSONToolOutput({
+        success: false,
+        error:
+          "Invalid query. Only a single SELECT statement is allowed, without INTO and with no semicolon except at the end.",
+      });
+    }
 
     try {
       const sequelize = await this.connection();
@@ -184,6 +208,41 @@ export class SQLTool extends Tool<SQLToolOutput, ToolOptions, ToolRunOptions> {
       normalizedQuery.startsWith("SHOW") ||
       normalizedQuery.startsWith("DESC")
     );
+  }
+
+  private isSingleStatement(query: string): boolean {
+    const isMssql = this.options.connection.dialect === "mssql";
+    const code = this.withoutQuotedText(query.replace(/[;\s]+$/, ""), isMssql);
+    if (code.includes(";")) {
+      return false;
+    }
+
+    // Numbers are matched first, because a keyword may directly follow one ("SELECT 1DELETE ...").
+    const tokens =
+      code.match(/0x[\da-f]*|\d+(\.\d*)?(e[+-]?\d+)?|[\p{L}_@#][\p{L}\p{N}_@#$]*/giu) ?? [];
+    const words = tokens.map((token) => token.toUpperCase());
+    if (words.includes("INTO")) {
+      return false;
+    }
+
+    // SQL Server doesn't need a separator between statements.
+    return !isMssql || !words.some((word) => MSSQL_STATEMENT_KEYWORDS.has(word));
+  }
+
+  /**
+   * Blanks out string literals and quoted identifiers, so their content is not taken for SQL.
+   * Dialects disagree on where a literal ends once the query has escapes, dollar quoting or comments.
+   * Such a query is returned as it is: it may be refused needlessly, but nothing stays hidden in it.
+   */
+  private withoutQuotedText(query: string, isMssql: boolean): string {
+    const ambiguous = isMssql ? /--|\/\*/ : /--|\/\*|[\\$#`]/;
+    if (ambiguous.test(query)) {
+      return query;
+    }
+
+    const quoted = isMssql ? /'[^']*'|"[^"]*"|\[(?:[^\]]|\]\])*\]/g : /'[^']*'|"[^"]*"/g;
+    const code = query.replace(quoted, " ");
+    return /['"]/.test(code) ? query : code;
   }
 
   public async destroy(): Promise<void> {
