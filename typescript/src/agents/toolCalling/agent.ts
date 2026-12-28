@@ -28,8 +28,14 @@ import { GetRunContext } from "@/context.js";
 import { ChatModel } from "@/backend/chat.js";
 import { shallowCopy } from "@/serializer/utils.js";
 import { UnconstrainedMemory } from "@/memory/unconstrainedMemory.js";
-import { AssistantMessage, SystemMessage, ToolMessage, UserMessage } from "@/backend/message.js";
-import { isEmpty, isString } from "remeda";
+import {
+  AssistantMessage,
+  Message,
+  SystemMessage,
+  ToolMessage,
+  UserMessage,
+} from "@/backend/message.js";
+import { findLastIndex, isEmpty, isString } from "remeda";
 import { RetryCounter } from "@/internals/helpers/counter.js";
 import { mapObj, omitUndefined } from "@/internals/helpers/object.js";
 import { Cache } from "@/cache/decoratorCache.js";
@@ -113,16 +119,19 @@ export class ToolCallingAgent extends BaseAgent<
     );
     await state.memory.addMany(this.memory.messages);
 
+    const newMessages: Message[] = [];
     if (input.prompt) {
-      const userMessage = new UserMessage(
-        this.templates.task.render({
-          prompt: input.prompt,
-          context: input.context,
-          expectedOutput: isString(input.expectedOutput) ? input.expectedOutput : undefined,
-        }),
+      newMessages.push(
+        new UserMessage(
+          this.templates.task.render({
+            prompt: input.prompt,
+            context: input.context,
+            expectedOutput: isString(input.expectedOutput) ? input.expectedOutput : undefined,
+          }),
+        ),
       );
-      await state.memory.add(userMessage);
     }
+    await state.memory.addMany(newMessages);
 
     const globalRetriesCounter = new RetryCounter(execution.totalMaxRetries ?? 1, AgentError);
 
@@ -227,7 +236,14 @@ export class ToolCallingAgent extends BaseAgent<
     if (this.input.saveIntermediateSteps) {
       await this.memory.replace(state.memory.messages.slice(1));
     } else {
-      await this.memory.addMany(state.memory.messages.slice(-2));
+      // Keep the last exchange whole: parallel calls produce one tool message per result, and chat APIs
+      // reject a tool result without its call.
+      const messages = state.memory.messages;
+      const lastCallIndex = findLastIndex(
+        messages,
+        (msg) => msg instanceof AssistantMessage && msg.getToolCalls().length > 0,
+      );
+      await this.memory.addMany([...newMessages, ...messages.slice(lastCallIndex)]);
     }
     return { memory: state.memory, result: state.result };
   }

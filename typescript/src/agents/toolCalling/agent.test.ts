@@ -4,7 +4,7 @@
  */
 import { ToolCallingAgent } from "./agent.js";
 import { ChatModel, ChatModelInput, ChatModelOutput } from "@/backend/chat.js";
-import { AssistantMessage } from "@/backend/message.js";
+import { AssistantMessage, ToolMessage } from "@/backend/message.js";
 import { GetRunContext } from "@/context.js";
 import { Emitter } from "@/emitter/emitter.js";
 import { UnconstrainedMemory } from "@/memory/unconstrainedMemory.js";
@@ -257,4 +257,76 @@ describe("ToolCallingAgent retry limits", () => {
       model.destroy();
     }
   });
+});
+
+describe("ToolCallingAgent memory", () => {
+  class ParallelModel extends ChatModel {
+    modelId = "scripted";
+    providerId = "test";
+    emitter = Emitter.root.child({ namespace: ["model", "scriptedParallel"], creator: this });
+    inputs: ChatModelInput[] = [];
+    constructor(private readonly toolNames: string[]) {
+      super();
+    }
+    loadSnapshot(snapshot: ReturnType<typeof this.createSnapshot>) {
+      Object.assign(this, snapshot);
+    }
+    async _create(input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+      this.inputs.push({ ...input, messages: input.messages.slice() });
+      return new ChatModelOutput([
+        new AssistantMessage(
+          this.toolNames.map((toolName, i) => ({
+            type: "tool-call" as const,
+            toolName,
+            toolCallId: `call-${this.inputs.length}-${i}`,
+            input: toolName === "final_answer" ? { response: "done" } : {},
+          })),
+        ),
+      ]);
+    }
+    async *_createStream(input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+      yield await this._create(input, ctx);
+    }
+  }
+
+  it.each([
+    { saveIntermediateSteps: true, toolNames: ["final_answer"] },
+    { saveIntermediateSteps: false, toolNames: ["final_answer"] },
+    { saveIntermediateSteps: true, toolNames: ["business", "final_answer"] },
+    { saveIntermediateSteps: false, toolNames: ["business", "final_answer"] },
+  ])(
+    "keeps the question and the complete last exchange ($saveIntermediateSteps, $toolNames)",
+    async ({ saveIntermediateSteps, toolNames }) => {
+      const model = new ParallelModel(toolNames);
+      const tool = new BusinessTool();
+      const memory = new UnconstrainedMemory();
+      const agent = new ToolCallingAgent({
+        llm: model,
+        tools: [tool],
+        memory,
+        saveIntermediateSteps,
+      });
+      try {
+        await agent.run({ prompt: "My name is Nora" });
+
+        const [question, answer, ...results] = memory.messages;
+        expect(question.role).toBe("user");
+        expect(question.text).toContain("My name is Nora");
+        const callIds = (answer as AssistantMessage).getToolCalls().map((c) => c.toolCallId);
+        expect(callIds).toHaveLength(toolNames.length);
+        expect(
+          results.flatMap((msg) => (msg as ToolMessage).getToolResults().map((r) => r.toolCallId)),
+        ).toEqual(callIds);
+
+        const firstTurn = memory.messages.slice();
+        await agent.run({ prompt: "What is my name?" });
+        // The system prompt comes first, then the whole first turn.
+        expect(model.inputs[1].messages.slice(1, -1)).toEqual(firstTurn);
+      } finally {
+        agent.destroy();
+        model.destroy();
+        tool.emitter.destroy();
+      }
+    },
+  );
 });
