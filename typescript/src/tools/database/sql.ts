@@ -212,8 +212,8 @@ export class SQLTool extends Tool<SQLToolOutput, ToolOptions, ToolRunOptions> {
 
   private isSingleStatement(query: string): boolean {
     const isMssql = this.options.connection.dialect === "mssql";
-    const code = this.withoutQuotedText(query.replace(/[;\s]+$/, ""), isMssql);
-    if (code.includes(";")) {
+    const code = this.withoutQuotedText(query, isMssql);
+    if (/;\s*[^;\s]/.test(code)) {
       return false;
     }
 
@@ -240,8 +240,8 @@ export class SQLTool extends Tool<SQLToolOutput, ToolOptions, ToolRunOptions> {
       return query;
     }
 
-    const quoted = isMssql ? /'[^']*'|"[^"]*"|\[(?:[^\]]|\]\])*\]/g : /'[^']*'|"[^"]*"/g;
-    const code = query.replace(quoted, " ");
+    const quoted = isMssql ? /'[^']*'|"[^"]*"|\[(?:[^\]]|\]\])*(?:\]|$)/g : /'[^']*'|"[^"]*"/g;
+    const code = query.replace(quoted, "?");
     return /['"]/.test(code) ? query : code;
   }
 

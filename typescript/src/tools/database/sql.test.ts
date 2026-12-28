@@ -151,6 +151,7 @@ describe("SQLTool", () => {
       "SELECT 'a'DELETE FROM users",
       "SELECT [a]DELETE FROM users",
       "SELECT [a]]'] DELETE FROM users WHERE name = [b]]']",
+      "SELECT 1; [sp_configure]",
       "SELECT 1\nEXEC sp_configure",
       "SELECT 1 /* /* */ ' */ DELETE FROM users --'",
       "SELECT 1 MERGE users USING other ON 1 = 1 WHEN MATCHED THEN DELETE",
@@ -160,6 +161,13 @@ describe("SQLTool", () => {
         success: false,
         error: expect.stringContaining("Only a single SELECT statement is allowed"),
       });
+    });
+
+    it("Checks long queries quickly", async () => {
+      const start = performance.now();
+      await run("postgres", `SELECT 1${";".repeat(100_000)}${"\t".repeat(100_000)}x`);
+      await run("mssql", `SELECT 1${"[".repeat(100_000)}`);
+      expect(performance.now() - start).toBeLessThan(1000);
     });
 
     it.each([
