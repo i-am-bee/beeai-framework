@@ -25,6 +25,7 @@ from beeai_framework.context import Run
 from beeai_framework.memory.base_memory import BaseMemory
 from beeai_framework.memory.readonly_memory import ReadOnlyMemory
 from beeai_framework.memory.unconstrained_memory import UnconstrainedMemory
+from beeai_framework.memory.utils import extract_last_tool_exchange
 from beeai_framework.tools.tool import AnyTool
 from beeai_framework.utils.dicts import exclude_none
 from beeai_framework.utils.lists import remove_falsy
@@ -169,11 +170,8 @@ class AgentWorkflow:
                 state.new_messages.append(UserMessage(run_input.prompt))
 
             if isinstance(run_output, ToolCallingAgentOutput | RequirementAgentOutput):
-                _messages = run_output.state.memory.messages
-                if len(_messages) > 2:
-                    state.new_messages.extend(_messages[-2:])
-                else:
-                    state.new_messages.extend(run_output.output)
+                # The answer may come with other calls, and the next agent needs all of them with their results.
+                state.new_messages.extend(extract_last_tool_exchange(run_output.state.memory) or run_output.output)
             else:
                 state.new_messages.extend(run_output.output)
 

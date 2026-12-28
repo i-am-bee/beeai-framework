@@ -18,6 +18,7 @@ import { Emitter } from "@/emitter/emitter.js";
 import { PromptTemplate } from "@/template.js";
 import { getProp } from "@/internals/helpers/object.js";
 import type { BaseMemory } from "@/memory/base.js";
+import { omitUnansweredToolCalls } from "@/memory/utils.js";
 import { toCamelCase } from "remeda";
 import { Role, SystemMessage, UserMessage } from "@/backend/message.js";
 import { ChatModel } from "@/backend/chat.js";
@@ -81,7 +82,7 @@ The Task: {{task}}`,
             task: input.task,
           }),
         ),
-        ...memory.messages.filter((msg) => msg.role !== Role.SYSTEM),
+        ...omitUnansweredToolCalls(memory.messages.filter((msg) => msg.role !== Role.SYSTEM)),
         new UserMessage(
           template.render({
             task: input.task,
