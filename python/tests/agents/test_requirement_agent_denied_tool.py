@@ -93,7 +93,7 @@ async def test_a_denied_tool_does_not_close_only_before() -> None:
 @pytest.mark.asyncio
 @pytest.mark.unit
 @pytest.mark.parametrize("options", [{"force_at_step": 1}, {"min_invocations": 1}])
-async def test_a_denied_tool_is_not_requested_again(options: dict[str, int]) -> None:
+async def test_a_denied_tool_is_not_requested_again(options: dict[str, Any]) -> None:
     """A denied call still counts as a step and an invocation, otherwise the agent would keep asking."""
     llm = await _run(
         [[tool_call_message("create_order", {})], [final_answer_message("Done.")]],
