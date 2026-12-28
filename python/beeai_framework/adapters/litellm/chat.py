@@ -458,10 +458,15 @@ class LiteLLMChatModel(ChatModel, ABC):
             if (
                 (thinking_blocks := getattr(update, "thinking_blocks", None))
                 and isinstance(thinking_blocks, list)
-                # Streaming deltas carry partial blocks without signatures - filter those out
-                and (signed_thinking_blocks := [b for b in thinking_blocks if b.get("signature")])
+                # Streaming deltas carry partial blocks without signatures - filter those out.
+                # A `redacted_thinking` block has no signature (its `data` is the encrypted thinking) and must be kept.
+                and (
+                    complete_thinking_blocks := [
+                        b for b in thinking_blocks if b.get("signature") or b.get("type") == "redacted_thinking"
+                    ]
+                )
             ):
-                meta = {"thinking_blocks": signed_thinking_blocks}
+                meta = {"thinking_blocks": complete_thinking_blocks}
 
             parts: list[AssistantMessageContent] = []
             if reasoning_content:
