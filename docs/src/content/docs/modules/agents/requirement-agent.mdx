@@ -424,6 +424,11 @@ AskPermissionRequirement(
 If no targets are specified, permission is required for all tools.
 </Note>
 
+<Note>
+A denied tool does not run, so it does not satisfy the `only_after` or `force_after` of a `ConditionalRequirement`.
+The denied call still counts as a step and an invocation, so the agent is not made to ask for the same tool again.
+</Note>
+
 ## Custom Requirements
 
 You can create a custom requirement by implementing the base Requirement class.

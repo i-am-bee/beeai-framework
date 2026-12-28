@@ -5,12 +5,16 @@ from collections.abc import Sequence
 from typing import Any, TypeVar
 
 from beeai_framework.errors import FrameworkError
-from beeai_framework.tools import AnyTool, Tool
+from beeai_framework.tools import AnyTool, StringToolOutput, Tool
 
 T = TypeVar("T", bound=Any)
 
 TargetType = str | type[AnyTool] | AnyTool
 MultiTargetType = Sequence[TargetType] | TargetType
+
+
+class ToolCallDeniedOutput(StringToolOutput):
+    """Stands in for the output of a tool call that was not permitted, so the tool did not run."""
 
 
 def _extract_targets(
