@@ -216,8 +216,9 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
 
                     tool_call_checker.register(tool_call)
                     if tool_call_checker.cycle_found:
-                        # Drop this step's tool results too: a tool result without its call is rejected by chat APIs.
-                        await state.memory.delete_many(state.memory.messages[step_start:])
+                        # Drop the repeated call and the calls after it, but keep the calls that already ran with
+                        # their results. Without them, the model would not know what it has done and could do it again.
+                        await self._drop_calls_without_result(state.memory, step_start)
                         await state.memory.add(
                             UserMessage(
                                 self._templates.cycle_detection.render(
@@ -279,6 +280,33 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
             await self.memory.add_many(extract_last_tool_exchange(state.memory))
 
         return ToolCallingAgentOutput(output=[state.result], output_structured=state.result, state=state)
+
+    @staticmethod
+    async def _drop_calls_without_result(memory: BaseMemory, start: int) -> None:
+        """Remove the tool calls that have no result from the messages after `start`.
+
+        Chat APIs reject a call without its result, and a result without its call.
+        """
+        messages = memory.messages[start:]
+        finished = {
+            result.tool_call_id for msg in messages if isinstance(msg, ToolMessage) for result in msg.get_tool_results()
+        }
+        kept: list[AnyMessage] = []
+        for msg in messages:
+            if isinstance(msg, AssistantMessage) and msg.get_tool_calls():
+                if not any(call.id in finished for call in msg.get_tool_calls()):
+                    continue
+                msg = msg.clone()
+                msg.content = [
+                    content
+                    for content in msg.content
+                    if not isinstance(content, MessageToolCallContent) or content.id in finished
+                ]
+            kept.append(msg)
+
+        await memory.delete_many(messages)
+        if finished:
+            await memory.add_many(kept)
 
     def _create_emitter(self) -> Emitter:
         return Emitter.root().child(
