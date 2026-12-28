@@ -54,7 +54,13 @@ class ACPAgent(BaseAgent[ACPAgentOutput]):
     ) -> ACPAgentOutput:
         async def handler(context: RunContext) -> ACPAgentOutput:
             async with (
-                acp_client.Client(base_url=self._url, manage_client=False, session=self._session) as client,
+                acp_client.Client(
+                    base_url=self._url,
+                    # acp-sdk sends its JSON bodies without a content type, which FastAPI rejects since 0.132
+                    headers={"Content-Type": "application/json"},
+                    manage_client=False,
+                    session=self._session,
+                ) as client,
             ):
                 inputs = (
                     [self._convert_to_acp_message(i) for i in input]

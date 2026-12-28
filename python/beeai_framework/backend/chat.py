@@ -647,11 +647,7 @@ class ChatModel(Runnable[ChatModelOutput]):
                 await cache.set(chunks)
             result = self._merge_stream_chunks(chunks)
         else:
-            if cache_hit:
-                result = cache_hit[0].model_copy()
-            else:
-                result = await self._create(input, context)
-                await cache.set([result])
+            result = cache_hit[0].model_copy(deep=True) if cache_hit else await self._create(input, context)
 
         if result.is_empty():
             error = EmptyChatModelResponseError()
@@ -731,6 +727,11 @@ class ChatModel(Runnable[ChatModelOutput]):
 
         self._assert_tool_response(input=input, output=result)
         self._fix_tool_calls(result)
+
+        # The caller owns the returned output and may change it, so the cache keeps its own copy. It is stored once the
+        # tool calls are final: they get a random ID above, and a cache hit has to return the same one.
+        if not input.stream and not cache_hit and self.cache.enabled:
+            await cache.set([result.model_copy(deep=True)])
         return result
 
     def _fix_tool_calls(self, result: ChatModelOutput) -> None:
