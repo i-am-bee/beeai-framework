@@ -264,11 +264,11 @@ class RunContext:
                     raise FrameworkError("Unhandled exception")
 
                 output = runner_task.result()  # May raise ToolError
-                await emitter.emit(
-                    "success",
-                    RunContextSuccessEvent(input=context.run_params, output=output),
-                )
-                return output
+                success_event = RunContextSuccessEvent(input=context.run_params, output=output)
+                await emitter.emit("success", success_event)
+                # Middleware may have replaced the output.
+                output = success_event.output
+                return output  # type: ignore
 
             except Exception as e:
                 error = FrameworkError.ensure(e)

@@ -103,11 +103,13 @@ def runnable_entry(handler: Callable[P, Awaitable[R]]) -> Callable[P, Run[R]]:
         """Wrapper that automates the call to RunContext.enter()."""
 
         async def inner(ctx: RunContext) -> R:
-            # Use potentially modified input from run_params instead of original args
-            modified_input = ctx.run_params.get("input", args[1] if len(args) > 1 else None)
-            modified_args = (args[0], modified_input, *args[2:])
+            # Middleware may have changed the input or the options, so take both from run_params.
+            modified_args = (args[0], ctx.run_params.get("input", args[1]), *args[2:])
+            modified_kwargs = exclude_keys(ctx.run_params, {"signal", "input"})
+            if "signal" in kwargs:
+                modified_kwargs["signal"] = kwargs["signal"]
             # pyrefly: ignore [invalid-param-spec]
-            return await handler(*modified_args, **kwargs)
+            return await handler(*modified_args, **modified_kwargs)
 
         self = args[0] if args else None
         if not isinstance(self, Runnable):

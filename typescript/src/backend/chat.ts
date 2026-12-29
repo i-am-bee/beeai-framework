@@ -165,6 +165,8 @@ export abstract class ChatModel extends Serializable {
       this,
       { params: [input] as const, signal: input?.abortSignal },
       async (run): Promise<ChatModelOutput> => {
+        // Middleware may have replaced the input.
+        [input] = run.runParams;
         if (!this.modelSupportsToolCalling) {
           input.tools = [];
         }
@@ -390,6 +392,8 @@ export abstract class ChatModel extends Serializable {
       this,
       { params: [input] as const, signal: input?.abortSignal },
       async (run) => {
+        // Middleware may have replaced the input.
+        [input] = run.runParams;
         return await this._createStructure<T>(input, run);
       },
     );
