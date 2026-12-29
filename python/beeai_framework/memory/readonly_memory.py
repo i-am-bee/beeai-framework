@@ -13,7 +13,8 @@ class ReadOnlyMemory(BaseMemory):
 
     @property
     def messages(self) -> list[AnyMessage]:
-        return self._source.messages
+        """Return a fresh list of the source's current messages. Message objects are shared."""
+        return self._source.messages.copy()
 
     async def add(self, message: AnyMessage, index: int | None = None) -> None:
         pass  # No-op for read-only memory
