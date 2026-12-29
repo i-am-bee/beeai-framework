@@ -42,7 +42,7 @@ from beeai_framework.context import RunContext
 from beeai_framework.emitter import Emitter
 from beeai_framework.memory.base_memory import BaseMemory
 from beeai_framework.memory.unconstrained_memory import UnconstrainedMemory
-from beeai_framework.memory.utils import extract_last_tool_exchange
+from beeai_framework.memory.utils import extract_last_tool_exchange, omit_unanswered_tool_calls
 from beeai_framework.runnable import runnable_entry
 from beeai_framework.template import PromptTemplate
 from beeai_framework.tools.errors import ToolError
@@ -309,24 +309,9 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
         Chat APIs reject a call without its result, and a result without its call.
         """
         messages = memory.messages[start:]
-        finished = {
-            result.tool_call_id for msg in messages if isinstance(msg, ToolMessage) for result in msg.get_tool_results()
-        }
-        kept: list[AnyMessage] = []
-        for msg in messages:
-            if isinstance(msg, AssistantMessage) and msg.get_tool_calls():
-                if not any(call.id in finished for call in msg.get_tool_calls()):
-                    continue
-                msg = msg.clone()
-                msg.content = [
-                    content
-                    for content in msg.content
-                    if not isinstance(content, MessageToolCallContent) or content.id in finished
-                ]
-            kept.append(msg)
-
+        kept = omit_unanswered_tool_calls(messages)
         await memory.delete_many(messages)
-        if finished:
+        if any(isinstance(msg, ToolMessage) for msg in kept):
             await memory.add_many(kept)
 
     def _create_emitter(self) -> Emitter:

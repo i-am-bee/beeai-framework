@@ -13,12 +13,13 @@ import {
   ToolInput,
 } from "./base.js";
 import { BaseMemory } from "@/memory/base.js";
-import { AssistantMessage, Message, SystemMessage, UserMessage } from "@/backend/message.js";
+import { omitUnansweredToolCalls } from "@/memory/utils.js";
+import { Message, SystemMessage, UserMessage } from "@/backend/message.js";
 import { Emitter } from "@/emitter/emitter.js";
 import { AnyAgent } from "@/agents/types.js";
 import { GetRunContext } from "@/context.js";
 import { getProp } from "@/internals/helpers/object.js";
-import { findLastIndex, toCamelCase } from "remeda";
+import { toCamelCase } from "remeda";
 
 export interface HandoffToolInput {
   name?: string;
@@ -68,16 +69,9 @@ export class HandoffTool extends Tool<StringToolOutput> {
       });
     }
 
-    let messages: Message[] = memory.messages.filter((msg) => !(msg instanceof SystemMessage));
-
-    const lastValidMsgIndex = findLastIndex(
-      messages,
-      (msg) => msg instanceof AssistantMessage && (msg.getToolCalls()?.length ?? 0) > 0,
+    const messages: Message[] = omitUnansweredToolCalls(
+      memory.messages.filter((msg) => !(msg instanceof SystemMessage)),
     );
-
-    if (lastValidMsgIndex !== -1) {
-      messages = messages.slice(0, lastValidMsgIndex);
-    }
 
     if (this.propagateInputs) {
       messages.push(new UserMessage(input.task));

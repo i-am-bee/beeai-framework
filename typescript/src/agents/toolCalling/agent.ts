@@ -189,7 +189,7 @@ export class ToolCallingAgent extends BaseAgent<
           const toolResponse: ToolOutput = await tool.run(toolInput).context({
             state,
             toolCallMsg: toolCall,
-            [Tool.contextKeys.Memory]: this.memory,
+            [Tool.contextKeys.Memory]: state.memory,
           });
           await state.memory.add(
             new ToolMessage({

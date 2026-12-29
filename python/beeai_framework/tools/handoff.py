@@ -8,14 +8,14 @@ from typing import Any, Self
 from pydantic import BaseModel, Field
 
 from beeai_framework.agents import BaseAgent
-from beeai_framework.backend import AnyMessage, AssistantMessage, SystemMessage, UserMessage
+from beeai_framework.backend import AnyMessage, SystemMessage, UserMessage
 from beeai_framework.context import RunContext
 from beeai_framework.emitter import Emitter
 from beeai_framework.memory import BaseMemory
+from beeai_framework.memory.utils import omit_unanswered_tool_calls
 from beeai_framework.runnable import Runnable
 from beeai_framework.tools import StringToolOutput, Tool, ToolError, ToolRunOptions
 from beeai_framework.utils.cloneable import Cloneable
-from beeai_framework.utils.lists import find_index
 from beeai_framework.utils.strings import to_safe_word
 
 
@@ -77,19 +77,13 @@ class HandoffTool(Tool[HandoffSchema, ToolRunOptions, StringToolOutput]):
         # pyrefly: ignore [bad-assignment]
         target: Runnable[Any] = await self._target.clone() if isinstance(self._target, Cloneable) else self._target
 
-        non_system_messages = [msg for msg in memory.messages if not isinstance(msg, SystemMessage)]
-        last_valid_msg_index = find_index(
-            non_system_messages,
-            lambda msg: not isinstance(msg, AssistantMessage) or not msg.get_tool_calls(),
-            reverse_traversal=True,
-            fallback=-1,
-        )
+        history = omit_unanswered_tool_calls([msg for msg in memory.messages if not isinstance(msg, SystemMessage)])
         messages: list[AnyMessage] = []
         if isinstance(target, BaseAgent):
             target.memory.reset()
-            await target.memory.add_many(non_system_messages[: last_valid_msg_index + 1])
+            await target.memory.add_many(history)
         else:
-            messages = non_system_messages[: last_valid_msg_index + 1]
+            messages = history
 
         if self._propagate_inputs:
             messages.append(UserMessage(content=input.task))
