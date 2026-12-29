@@ -214,6 +214,75 @@ async def test_run_keeps_the_task_when_input_is_required() -> None:
     assert agent._task_id == response.event.status_update.task_id
 
 
+async def ask_for_the_city(context: RequestContext, event_queue: EventQueue) -> None:
+    task_id, context_id = context.task_id or "", context.context_id or ""
+    if context.current_task is None:
+        await event_queue.enqueue_event(new_task(task_id, context_id, a2a_types.TaskState.TASK_STATE_SUBMITTED))
+        await event_queue.enqueue_event(
+            new_text_status_update_event(
+                task_id, context_id, a2a_types.TaskState.TASK_STATE_INPUT_REQUIRED, "Which city?"
+            )
+        )
+    else:
+        await event_queue.enqueue_event(
+            new_text_status_update_event(task_id, context_id, a2a_types.TaskState.TASK_STATE_COMPLETED, "Sunny")
+        )
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_run_recovers_when_the_server_lost_the_task(streaming: bool) -> None:
+    card = make_card(streaming=streaming)
+    agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+
+    async with serve(card, ask_for_the_city) as client:
+        response = await agent.run("Weather?", httpx_client=client)
+        assert response.last_message.text == "Which city?"
+
+    # a restarted server has an empty task store
+    async with serve(card, ask_for_the_city) as client:
+        with pytest.raises(AgentError):
+            await agent.run("Prague", httpx_client=client)
+
+        response = await agent.run("Weather?", httpx_client=client)
+        assert response.last_message.text == "Which city?"
+        response = await agent.run("Prague", httpx_client=client)
+        assert response.last_message.text == "Sunny"
+
+
+async def test_run_starts_a_new_task_in_another_context() -> None:
+    card = make_card(streaming=True)
+    agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+
+    async with serve(card, ask_for_the_city) as client:
+        first = await agent.run("Weather?", httpx_client=client, context_id="context-1")
+        second = await agent.run("Weather?", httpx_client=client, context_id="context-2")
+        third = await agent.run("Prague", httpx_client=client, context_id="context-2")
+
+    assert second.last_message.text == "Which city?"
+    assert second.event.status_update.context_id == "context-2"
+    assert second.event.status_update.task_id != first.event.status_update.task_id
+    assert third.last_message.text == "Sunny"
+    assert third.event.status_update.task_id == second.event.status_update.task_id
+
+
+async def test_run_does_not_continue_the_task_of_a_message_reply() -> None:
+    async def handler(context: RequestContext, event_queue: EventQueue) -> None:
+        # the reply names a task that the server never stores
+        await event_queue.enqueue_event(
+            new_text_message("Hi there", context_id=context.context_id, task_id=context.task_id)
+        )
+
+    card = make_card()
+    agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+
+    async with serve(card, handler) as client:
+        first = await agent.run("Hello", httpx_client=client)
+        assert first.event.message.task_id
+        response = await agent.run("Hello again", httpx_client=client)
+
+    assert response.last_message.text == "Hi there"
+
+
 @pytest.mark.parametrize("streaming", [True, False])
 @pytest.mark.parametrize(
     ("state", "text", "expected"),
