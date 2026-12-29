@@ -4,10 +4,12 @@
  */
 
 import { ChatModelInput, ChatModelParameters } from "@/backend/chat.js";
-import { UserMessage } from "@/backend/message.js";
+import { Message, ToolMessage, UserMessage } from "@/backend/message.js";
 import { z } from "zod";
 import { AnthropicChatModel } from "@/adapters/anthropic/backend/chat.js";
 import { DynamicTool, StringToolOutput } from "@/tools/base.js";
+import { RequirementAgent } from "@/agents/requirement/agent.js";
+import { UnconstrainedMemory } from "@/memory/unconstrainedMemory.js";
 
 describe("AnthropicChatModel", () => {
   const original = process.env.ANTHROPIC_CHAT_MODEL;
@@ -199,4 +201,132 @@ describe("AnthropicChatModel forced tool choice", () => {
       expect(toolCalls).toEqual(["get_weather"]);
     },
   );
+});
+
+describe("AnthropicChatModel thinking blocks", () => {
+  type Block = { type: string } & Record<string, any>;
+  const thinking: Block = { type: "thinking", thinking: "Look it up.", signature: "sig-1" };
+  const progress: Block = { type: "thinking", thinking: "", signature: "sig-2" };
+  const redacted: Block = { type: "redacted_thinking", data: "encrypted" };
+  const toolUse: Block = {
+    type: "tool_use",
+    id: "toolu_1",
+    name: "get_weather",
+    input: { city: "Paris" },
+  };
+
+  const toEvents = (block: Block, index: number) => {
+    const [start, deltas]: [Block, Block[]] =
+      block.type === "thinking"
+        ? [
+            { type: "thinking", thinking: "", signature: "" },
+            [
+              ...(block.thinking ? [{ type: "thinking_delta", thinking: block.thinking }] : []),
+              { type: "signature_delta", signature: block.signature },
+            ],
+          ]
+        : block.type === "tool_use"
+          ? [
+              { ...block, input: {} },
+              [{ type: "input_json_delta", partial_json: JSON.stringify(block.input) }],
+            ]
+          : block.type === "text"
+            ? [{ type: "text", text: "" }, [{ type: "text_delta", text: block.text }]]
+            : [block, []];
+    return [
+      { type: "content_block_start", index, content_block: start },
+      ...deltas.map((delta) => ({ type: "content_block_delta", index, delta })),
+      { type: "content_block_stop", index },
+    ];
+  };
+
+  function createModel(replies: Block[][]) {
+    const bodies: Record<string, any>[] = [];
+    const llm = new AnthropicChatModel(
+      "claude-sonnet-4-5",
+      {},
+      {
+        apiKey: "test",
+        fetch: async (_url, init) => {
+          const body = JSON.parse(String(init?.body));
+          bodies.push(body);
+          const content = replies.shift()!;
+          const stop_reason = content.includes(toolUse) ? "tool_use" : "end_turn";
+          const usage = { input_tokens: 1, output_tokens: 1 };
+          const message = {
+            id: "msg",
+            type: "message",
+            role: "assistant",
+            model: body.model,
+            usage,
+          };
+          if (!body.stream) {
+            return Response.json({ ...message, content, stop_reason });
+          }
+          const events = [
+            { type: "message_start", message: { ...message, content: [], stop_reason: null } },
+            ...content.flatMap(toEvents),
+            { type: "message_delta", delta: { stop_reason }, usage: { output_tokens: 1 } },
+            { type: "message_stop" },
+          ];
+          return new Response(
+            events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        },
+      },
+    );
+    return { llm, bodies };
+  }
+
+  const weather = new DynamicTool({
+    name: "get_weather",
+    description: "Get the weather for a city.",
+    inputSchema: z.object({ city: z.string() }),
+    handler: async () => new StringToolOutput("sunny"),
+  });
+
+  it.each([true, false])("sends them back with the tool result (stream: %s)", async (stream) => {
+    const { llm, bodies } = createModel([
+      [thinking, redacted, progress, toolUse],
+      [{ type: "text", text: "It is sunny." }],
+    ]);
+    const messages: Message[] = [new UserMessage("What is the weather in Paris?")];
+
+    const response = await llm.create({ messages, tools: [weather], stream });
+    expect(response.getTextContent()).toBe("");
+    messages.push(...response.messages);
+    for (const { toolCallId, toolName } of response.getToolCalls()) {
+      const output = { type: "text" as const, value: "sunny" };
+      messages.push(new ToolMessage({ type: "tool-result", toolCallId, toolName, output }));
+    }
+    const answer = await llm.create({ messages, tools: [weather], stream });
+
+    expect(answer.getTextContent()).toBe("It is sunny.");
+    expect(bodies.map((body) => Boolean(body.stream))).toEqual([stream, stream]);
+    const [, assistant] = bodies[1].messages;
+    expect(assistant.role).toBe("assistant");
+    expect(assistant.content.slice(0, 3)).toEqual([thinking, redacted, progress]);
+    expect(assistant.content[3]).toMatchObject(toolUse);
+  });
+
+  it("sends them back when the agent streams", async () => {
+    const { llm, bodies } = createModel([
+      [thinking, redacted, progress, toolUse],
+      [{ type: "tool_use", id: "toolu_2", name: "final_answer", input: { response: "Sunny." } }],
+    ]);
+    llm.parameters.stream = true;
+    const agent = new RequirementAgent({
+      llm,
+      tools: [weather],
+      memory: new UnconstrainedMemory(),
+    });
+
+    const { result } = await agent.run({ prompt: "What is the weather in Paris?" });
+
+    expect(result.text).toBe("Sunny.");
+    expect(bodies.every((body) => body.stream)).toBe(true);
+    const assistant = bodies[1].messages.find((msg: any) => msg.role === "assistant");
+    expect(assistant.content.slice(0, 3)).toEqual([thinking, redacted, progress]);
+  });
 });

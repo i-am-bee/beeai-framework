@@ -25,6 +25,10 @@ import {
   Output,
 } from "ai";
 type LanguageModelV2 = Exclude<_LanguageModel, string>;
+type ReasoningPart = Extract<
+  Exclude<AssistantModelMessage["content"], string>[number],
+  { type: "reasoning" }
+>;
 import { Emitter } from "@/emitter/emitter.js";
 import {
   AssistantMessage,
@@ -187,9 +191,36 @@ export abstract class VercelChatModel<
 
     let streamEmpty = true;
     const streamedToolCalls = new Map<string, ToolCallPart>();
+    const reasoningParts = new Map<string, ReasoningPart>();
     for await (const event of fullStream) {
       let message: Message;
       switch (event.type) {
+        case "reasoning-start":
+          reasoningParts.set(event.id, {
+            type: "reasoning",
+            text: "",
+            providerOptions: event.providerMetadata,
+          });
+          break;
+        case "reasoning-delta":
+        case "reasoning-end": {
+          const part = reasoningParts.get(event.id);
+          if (!part) {
+            break;
+          }
+          if (event.type === "reasoning-delta") {
+            part.text += event.text;
+          }
+          part.providerOptions = event.providerMetadata ?? part.providerOptions;
+          if (event.type === "reasoning-end") {
+            // Sent as a whole, as _create does. Some providers (e.g. Anthropic) reject a tool result
+            // when the reasoning before the tool call is missing or incomplete.
+            reasoningParts.delete(event.id);
+            message = new AssistantMessage(part as unknown as TextPart, {}, event.id);
+            yield new ChatModelOutput([message]);
+          }
+          break;
+        }
         case "text-delta":
           streamEmpty = false;
           message = new AssistantMessage(event.text, {}, event.id);
