@@ -196,6 +196,8 @@ export class Workflow<
       this,
       { signal: options?.signal, params: [state, options] as const },
       async (runContext): Promise<WorkflowRun<TInput, TOutput, TKeys>> => {
+        // Middleware may have replaced the state or the options.
+        [state, options] = runContext.runParams;
         const run: WorkflowRun<TInput, TOutput, TKeys> = {
           steps: [],
           state: this.input.schema.parse(state),

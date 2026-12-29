@@ -50,6 +50,8 @@ export abstract class EmbeddingModel extends Serializable {
       this,
       { params: [input] as const, signal: input?.abortSignal },
       async (run) => {
+        // Middleware may have replaced the input.
+        [input] = run.runParams;
         try {
           await run.emitter.emit("start", { input });
           const result: EmbeddingModelOutput = await pRetry(() => this._create(input, run), {

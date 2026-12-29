@@ -46,6 +46,8 @@ export abstract class BaseAgent<
 
         this.isRunning = true;
         try {
+          // Middleware may have replaced the input or the options.
+          const [input, options] = context.runParams;
           // @ts-expect-error
           return await this._run(input, options, context);
         } catch (e) {
