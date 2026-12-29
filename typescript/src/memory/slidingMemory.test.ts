@@ -4,7 +4,7 @@
  */
 
 import { verifyDeserialization } from "@tests/e2e/utils.js";
-import { SlidingMemory } from "@/memory/slidingMemory.js";
+import { SlidingMemory, SlidingWindowMemoryInput } from "@/memory/slidingMemory.js";
 import { AssistantMessage, Message, ToolMessage, UserMessage } from "@/backend/message.js";
 import { MemoryFatalError } from "@/memory/base.js";
 
@@ -191,5 +191,25 @@ describe("Sliding Memory", () => {
     await memory.addMany(stored);
     await expect(memory.add(new UserMessage("next"))).rejects.toBeInstanceOf(MemoryFatalError);
     expect(memory.messages).toEqual(stored);
+  });
+
+  it.each([
+    { size: 0, label: "0" },
+    { size: -1, label: "-1" },
+    { size: -1000, label: "-1000" },
+    { size: Number.NaN, label: "NaN" },
+  ])("Rejects a window size of $label", ({ size }) => {
+    expect(() => new SlidingMemory({ size })).toThrow(TypeError);
+    expect(() => new SlidingMemory({ size })).toThrow('"size" must be a positive integer.');
+  });
+
+  it("Rejects a missing window size", () => {
+    expect(() => new SlidingMemory({} as SlidingWindowMemoryInput)).toThrow(TypeError);
+  });
+
+  it("Accepts the smallest window size", async () => {
+    const memory = new SlidingMemory({ size: 1 });
+    await memory.addMany(["A", "B"].map((text) => Message.of({ role: "user", text })));
+    expect(memory.messages.map((msg) => msg.text)).toEqual(["B"]);
   });
 });
