@@ -1031,3 +1031,38 @@ async def test_text_only_output_is_unchanged(mock_client_session: AsyncMock, moc
     output = await tool.run(input={"a": 1, "b": 2})
 
     assert output.get_text_content() == to_json({"temperature": 21}, sort_keys=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("text", ["3.10", "1e5", "0.12345678901234567890", "1e400"])
+async def test_text_that_parsing_would_change_stays_text(
+    mock_client_session: AsyncMock, mock_tool_info: MCPToolInfo, text: str
+) -> None:
+    content = TextContent(type="text", text=text)
+    mock_client_session.call_tool = AsyncMock(return_value=CallToolResult(content=[content]))
+    tool = MCPTool(session=mock_client_session, tool=mock_tool_info)
+
+    output = await tool.run(input={"a": 1, "b": 2})
+
+    assert output.result == content
+    assert text in output.get_text_content()
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("text", "result"), [("8", 8), ("-2.5", -2.5), (" 3.1\n", 3.1), ("true", True), ("[3.10]", [3.1])]
+)
+async def test_other_json_text_is_still_parsed(
+    mock_client_session: AsyncMock, mock_tool_info: MCPToolInfo, text: str, result: Any
+) -> None:
+    mock_client_session.call_tool = AsyncMock(
+        return_value=CallToolResult(content=[TextContent(type="text", text=text)])
+    )
+    tool = MCPTool(session=mock_client_session, tool=mock_tool_info)
+
+    output = await tool.run(input={"a": 1, "b": 2})
+
+    assert output.result == result
+    assert type(output.result) is type(result)

@@ -138,7 +138,10 @@ class MCPTool(Tool[BaseModel, ToolRunOptions, MCPToolOutput]):
                 for chunk in result.content:
                     if isinstance(chunk, TextContent):
                         with contextlib.suppress(json.JSONDecodeError):
-                            chunk = json.loads(chunk.text)
+                            parsed = json.loads(chunk.text)
+                            # Text such as "3.10" would reach the model as 3.1.
+                            if not isinstance(parsed, int | float) or to_json(parsed) == chunk.text.strip():
+                                chunk = parsed
                     chunks.append(chunk)
 
                 data_result = chunks[0] if len(chunks) == 1 else chunks
