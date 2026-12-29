@@ -11,6 +11,8 @@ from beeai_framework.agents import BaseAgent
 from beeai_framework.backend import AnyMessage, SystemMessage, UserMessage
 from beeai_framework.context import RunContext
 from beeai_framework.emitter import Emitter
+from beeai_framework.emitter.errors import EmitterError
+from beeai_framework.errors import AbortError, FrameworkError
 from beeai_framework.memory import BaseMemory
 from beeai_framework.memory.utils import omit_unanswered_tool_calls
 from beeai_framework.runnable import Runnable
@@ -88,7 +90,16 @@ class HandoffTool(Tool[HandoffSchema, ToolRunOptions, StringToolOutput]):
         if self._propagate_inputs:
             messages.append(UserMessage(content=input.task))
 
-        response = await target.run(messages)
+        try:
+            response = await target.run(messages)
+        except (AbortError, EmitterError):
+            # the caller was aborted or one of its event handlers (e.g. a middleware) refused to go on
+            raise
+        except FrameworkError as e:
+            # agents only handle a ToolError, anything else would end the run of the calling agent
+            error = ToolError(f"The '{self._name}' agent failed.", cause=e)
+            error.retryable = e.retryable
+            raise error from e
         return StringToolOutput(response.last_message.text)
 
     def _create_emitter(self) -> Emitter:
