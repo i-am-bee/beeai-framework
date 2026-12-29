@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+from importlib import import_module
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,7 +11,10 @@ from jsonref import JsonRefError
 from pydantic import BaseModel, ValidationError
 from syrupy.assertion import SnapshotAssertion
 
-from beeai_framework.backend.utils import generate_tool_union_schema, inline_schema_refs
+from beeai_framework import adapters as adapters_pkg
+from beeai_framework.backend.constants import BackendProviders
+from beeai_framework.backend.errors import BackendError
+from beeai_framework.backend.utils import generate_tool_union_schema, inline_schema_refs, load_model, load_module
 from beeai_framework.tools import AnyTool, tool
 
 
@@ -231,3 +235,64 @@ def test_parallel_tool_calls_with_fallback_tool(wrapped: bool) -> None:
     assert validate({"name": "tool_sum", "parameters": {"a": 1, "b": 2}}) == [expected[0]]
     assert validate({"a": 1, "b": 2}) == [expected[0]]
     assert validate([{"a": 1, "b": 2}, {"name": "tool_greet", "parameters": {"name": 3}}]) == expected
+
+
+ADAPTERS_DIR = Path(adapters_pkg.__file__).parent if adapters_pkg.__file__ else Path("")
+
+
+def _backend_package_importable(module: str) -> bool:
+    """True when a provider's backend package can be imported in the current environment.
+
+    In partial installations a provider's parent package may fail to import because one of its
+    own optional dependencies is missing; such providers cannot exercise the missing-module path
+    and are skipped rather than reported as failures.
+    """
+    try:
+        import_module(f"beeai_framework.adapters.{module}.backend")
+    except ModuleNotFoundError:
+        return False
+    return True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model_type", ["chat", "embedding"])
+def test_load_model_without_provider_module_raises_backend_error(
+    model_type: Literal["chat", "embedding"],
+) -> None:
+    """A registered provider that does not ship the requested backend module must fail with a
+    BackendError, not leak a ModuleNotFoundError (which misleadingly suggests a missing install).
+    """
+    for provider in BackendProviders.values():
+        module_file = ADAPTERS_DIR / provider.module / "backend" / f"{model_type}.py"
+        if module_file.exists() or not _backend_package_importable(provider.module):
+            continue
+        with pytest.raises(BackendError):
+            load_model(f"{provider.module}:some-model", model_type)
+
+
+@pytest.mark.unit
+def test_load_module_without_provider_module_raises_backend_error() -> None:
+    """Same guarantee for load_module (e.g. vector stores): unsupported provider -> BackendError."""
+    provider = BackendProviders["Ollama"]  # ships chat/embedding only, no vector_store backend
+    assert not (ADAPTERS_DIR / provider.module / "backend" / "vector_store.py").exists()
+    assert _backend_package_importable(provider.module)
+    with pytest.raises(BackendError):
+        load_module(f"{provider.module}:SomeVectorStore", "vector_store")
+
+
+@pytest.mark.unit
+def test_load_model_propagates_missing_dependency_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a missing provider backend module maps to BackendError; import errors of the module's
+    own dependencies must still propagate unchanged.
+    """
+    real_import = import_module
+
+    def fake_import(name: str, package: str | None = None) -> Any:
+        if name == "beeai_framework.adapters.openai.backend.chat":
+            raise ModuleNotFoundError("No module named 'some_missing_dep'", name="some_missing_dep")
+        return real_import(name, package)
+
+    monkeypatch.setattr("beeai_framework.backend.utils.import_module", fake_import)
+    with pytest.raises(ModuleNotFoundError) as exc_info:
+        load_model("openai:some-model", "chat")
+    assert exc_info.value.name == "some_missing_dep"
