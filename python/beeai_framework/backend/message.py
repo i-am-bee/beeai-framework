@@ -200,6 +200,14 @@ class AssistantMessage(Message[AssistantMessageContent]):
             id=id,
         )
 
+    def merge(self, other: "Message[AssistantMessageContent]") -> None:
+        # Each streamed chunk carries only the thinking blocks it completes, so keep them all, in order.
+        # Anthropic rejects a tool result unless every thinking block of the turn is sent back.
+        thinking_blocks = [*(self.meta.get("thinking_blocks") or []), *(other.meta.get("thinking_blocks") or [])]
+        super().merge(other)
+        if thinking_blocks:
+            self.meta["thinking_blocks"] = thinking_blocks
+
     @property
     def reasoning(self) -> str:
         return "".join([x.text for x in self.get_reasoning_messages()])
