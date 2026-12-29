@@ -38,6 +38,12 @@ const INTERRUPTED_TASK_STATES = new Set([
   TaskState.TASK_STATE_AUTH_REQUIRED,
 ]);
 
+const UNSUCCESSFUL_TASK_STATES = new Map([
+  [TaskState.TASK_STATE_FAILED, "failed"],
+  [TaskState.TASK_STATE_CANCELED, "canceled"],
+  [TaskState.TASK_STATE_REJECTED, "rejected"],
+]);
+
 // a2a-js talks to agents that still serve 0.3 only when its compat layer is enabled
 const legacyCompat = { enabled: true };
 const cardResolver = new DefaultAgentCardResolver({ legacyCompat });
@@ -147,6 +153,18 @@ export class A2AAgent extends BaseAgent<A2AAgentRunInput, A2AAgentRunOutput, A2A
       // a task id without a stored task, and a terminal task can't receive messages anymore
       this.taskId =
         task?.status && INTERRUPTED_TASK_STATES.has(task.status.state) ? task.id : undefined;
+
+      // an artifact or a message sent before the failure must not pass for the answer
+      const unsuccessfulState = task?.status && UNSUCCESSFUL_TASK_STATES.get(task.status.state);
+      if (unsuccessfulState) {
+        const reason =
+          task?.status?.message && this.convertToFrameworkMessage(task.status.message).text;
+        throw new AgentError(
+          reason
+            ? `Remote agent task ${unsuccessfulState}: ${reason}`
+            : `Remote agent task ${unsuccessfulState}.`,
+        );
+      }
 
       // add input messages to memory
       const inputMessages = Array.isArray(input.input) ? input.input : [input.input];

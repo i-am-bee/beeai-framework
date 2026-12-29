@@ -214,6 +214,49 @@ async def test_run_keeps_the_task_when_input_is_required() -> None:
     assert agent._task_id == response.event.status_update.task_id
 
 
+@pytest.mark.parametrize("streaming", [True, False])
+@pytest.mark.parametrize(
+    ("state", "text", "expected"),
+    [
+        (a2a_types.TaskState.TASK_STATE_FAILED, "Out of quota", "Remote agent task failed: Out of quota"),
+        (a2a_types.TaskState.TASK_STATE_REJECTED, "Not allowed", "Remote agent task rejected: Not allowed"),
+        (a2a_types.TaskState.TASK_STATE_CANCELED, None, "Remote agent task canceled."),
+    ],
+)
+async def test_run_raises_when_the_task_did_not_complete(
+    state: a2a_types.TaskState, text: str | None, expected: str, streaming: bool
+) -> None:
+    states = [state, a2a_types.TaskState.TASK_STATE_COMPLETED]
+
+    async def handler(context: RequestContext, event_queue: EventQueue) -> None:
+        task_id, context_id = context.task_id or "", context.context_id or ""
+        await event_queue.enqueue_event(new_task(task_id, context_id, a2a_types.TaskState.TASK_STATE_SUBMITTED))
+        await event_queue.enqueue_event(new_text_artifact_update_event(task_id, context_id, "answer", "Sunny"))
+        final_state = states.pop(0)
+        if text is None:
+            status = a2a_types.TaskStatus(state=final_state)
+            await event_queue.enqueue_event(
+                a2a_types.TaskStatusUpdateEvent(task_id=task_id, context_id=context_id, status=status)
+            )
+        else:
+            await event_queue.enqueue_event(new_text_status_update_event(task_id, context_id, final_state, text))
+
+    card = make_card(streaming=streaming)
+    agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+    errors: list[str] = []
+
+    async with serve(card, handler) as client:
+        with pytest.raises(AgentError) as error:
+            await agent.run("Weather?", httpx_client=client).on("error", lambda data, _: errors.append(data.message))
+        assert error.value.message == expected
+        assert errors == [expected]
+        assert agent.memory.is_empty()
+
+        # the failed task is over, so the next run starts a new one
+        response = await agent.run("Weather?", httpx_client=client)
+        assert response.last_message.text == "Sunny"
+
+
 async def test_run_forwards_the_a2a_context() -> None:
     async def handler(context: RequestContext, event_queue: EventQueue) -> None:
         value = context.call_context.state["headers"].get("x-beeai-test", "missing")

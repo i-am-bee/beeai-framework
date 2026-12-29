@@ -61,6 +61,11 @@ _TERMINAL_TASK_STATES = (
     a2a_types.TaskState.TASK_STATE_CANCELED,
     a2a_types.TaskState.TASK_STATE_REJECTED,
 )
+_UNSUCCESSFUL_TASK_STATES = (
+    a2a_types.TaskState.TASK_STATE_FAILED,
+    a2a_types.TaskState.TASK_STATE_CANCELED,
+    a2a_types.TaskState.TASK_STATE_REJECTED,
+)
 
 
 class A2AAgentOptions(AgentOptions, total=False):
@@ -230,6 +235,14 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
 
                 if task and task.status.state in _TERMINAL_TASK_STATES:
                     self._task_id = None
+
+                # an artifact or a message sent before the failure must not pass for the answer
+                if task and task.status.state in _UNSUCCESSFUL_TASK_STATES:
+                    message = _describe_unsuccessful_task(task)
+                    await context.emitter.emit("error", A2AAgentErrorEvent(message=message))
+                    raise AgentError(
+                        message, context={"status": MessageToDict(task.status, preserving_proto_field_name=True)}
+                    )
 
                 # insert input into memory
                 input_messages = [input] if not isinstance(input, list) else input
@@ -409,6 +422,12 @@ def _history_with_status(task: a2a_types.Task) -> list[a2a_types.Message]:
     ):
         history.append(task.status.message)
     return history
+
+
+def _describe_unsuccessful_task(task: a2a_types.Task) -> str:
+    state = a2a_types.TaskState.Name(task.status.state).removeprefix("TASK_STATE_").lower()
+    reason = convert_a2a_to_framework_message(task.status.message).text if task.status.HasField("message") else ""
+    return f"Remote agent task {state}: {reason}" if reason else f"Remote agent task {state}."
 
 
 def _merge_task_event(task: a2a_types.Task | None, event: a2a_types.StreamResponse) -> a2a_types.Task:
