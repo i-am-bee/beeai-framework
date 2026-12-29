@@ -4,6 +4,7 @@
  */
 
 import { AgentError, BaseAgent } from "@/agents/base.js";
+import { FINAL_ANSWER_REFUSED } from "@/agents/utils.js";
 import {
   AnyTool,
   DynamicTool,
@@ -175,6 +176,8 @@ export class ToolCallingAgent extends BaseAgent<
       await state.memory.addMany(response.messages);
 
       const toolCallMessages = response.getToolCalls();
+      const firstResultIndex = state.memory.messages.length;
+      let callFailed = false;
       for (const toolCall of toolCallMessages) {
         try {
           const tool = tools.find((tool) => tool.name === toolCall.toolName);
@@ -198,6 +201,7 @@ export class ToolCallingAgent extends BaseAgent<
           );
         } catch (e) {
           if (e instanceof ToolError) {
+            callFailed = true;
             globalRetriesCounter.use(e);
             await state.memory.add(
               new ToolMessage({
@@ -211,6 +215,26 @@ export class ToolCallingAgent extends BaseAgent<
             throw e;
           }
         }
+      }
+
+      if (callFailed && state.result) {
+        // The model wrote the answer in the same message, before it saw that another call failed, so the
+        // answer may report that call as done. Let the model answer again.
+        state.result = undefined;
+        const resultMessages = state.memory.messages.slice(firstResultIndex);
+        await state.memory.splice(
+          firstResultIndex,
+          resultMessages.length,
+          ...resultMessages.map((msg) => {
+            const [result] = msg instanceof ToolMessage ? msg.getToolResults() : [];
+            return result?.toolName === finalAnswerTool.name
+              ? new ToolMessage({
+                  ...result,
+                  output: { type: "text", value: FINAL_ANSWER_REFUSED },
+                })
+              : msg;
+          }),
+        );
       }
 
       // handle empty messages for some models

@@ -9,7 +9,7 @@ from deprecated import deprecated
 from pydantic import BaseModel, Field, create_model
 
 from beeai_framework.agents import AgentError, AgentOptions, BaseAgent
-from beeai_framework.agents._utils import text_to_final_answer_input
+from beeai_framework.agents._utils import FINAL_ANSWER_REFUSED, text_to_final_answer_input
 from beeai_framework.agents.tool_calling.events import (
     ToolCallingAgentStartEvent,
     ToolCallingAgentSuccessEvent,
@@ -208,6 +208,7 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
             else:
                 await state.memory.add_many(response.output)
 
+            call_failed = False
             for tool_call in tool_call_messages:
                 try:
                     tool = next((tool for tool in tools if tool.name == tool_call.tool_name), None)
@@ -247,6 +248,7 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
                         )
                     )
                 except ToolError as e:
+                    call_failed = True
                     global_retries_counter.use(e)
                     await state.memory.add(
                         ToolMessage(
@@ -257,6 +259,12 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
                             )
                         )
                     )
+
+            if call_failed and state.result is not None:
+                # The model wrote the answer in the same message, before it saw that another call failed, so the
+                # answer may report that call as done. Let the model answer again.
+                state.result = None
+                await self._refuse_final_answer(state.memory, step_start, final_answer_tool.name)
 
             # handle empty messages for some models
             if not tool_call_messages and not text_messages:
@@ -279,6 +287,20 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
             await self.memory.add_many(extract_last_tool_exchange(state.memory))
 
         return ToolCallingAgentOutput(output=[state.result], output_structured=state.result, state=state)
+
+    @staticmethod
+    async def _refuse_final_answer(memory: BaseMemory, start: int, tool_name: str) -> None:
+        """Replace the results of the final answer in the messages after `start`."""
+        for index, msg in enumerate(memory.messages[start:], start):
+            if isinstance(msg, ToolMessage) and any(r.tool_name == tool_name for r in msg.get_tool_results()):
+                refused = [
+                    MessageToolResultContent(
+                        result=FINAL_ANSWER_REFUSED, tool_name=result.tool_name, tool_call_id=result.tool_call_id
+                    )
+                    for result in msg.get_tool_results()
+                ]
+                await memory.delete(msg)
+                await memory.add(ToolMessage(refused), index)
 
     @staticmethod
     async def _drop_calls_without_result(memory: BaseMemory, start: int) -> None:
