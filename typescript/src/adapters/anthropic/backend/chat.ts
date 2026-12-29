@@ -14,14 +14,13 @@ type AnthropicParameters = Parameters<AnthropicProvider["languageModel"]>;
 export type AnthropicChatModelId = NonNullable<AnthropicParameters[0]>;
 
 // Claude models that answer a forced tool choice (`any` / `tool`) with a 400. The AI SDK silently
-// downgrades it to `auto` for them, so ask for the tool call through structured output instead.
+// downgrades it to `auto` for the ones it knows and still sends it to newer ones, so ask for the tool
+// call through structured output instead.
 // Matched as a prefix so dated snapshots are covered while `claude-opus-5` / `claude-sonnet-5` are not.
-const NO_FORCED_TOOL_CHOICE_PREFIXES = [
-  "claude-opus-5-5",
-  "claude-sonnet-5-5",
-  "claude-fable-5-1",
-  "claude-mythos-5-1",
-];
+// The lookahead keeps the date of a snapshot such as `claude-fable-5-20261101` from being read as a
+// minor version. Same set as `_CLAUDE_WITHOUT_FORCED_TOOL_CHOICE` in the Python package.
+const CLAUDE_WITHOUT_FORCED_TOOL_CHOICE =
+  /^claude-(?:(?:opus|sonnet)-5-[56]|(?:fable|mythos)-5-[12])(?!\d)/;
 
 export class AnthropicChatModel extends VercelChatModel {
   public readonly toolChoiceSupport: ChatModelToolChoiceSupport[] = this.rejectsForcedToolChoice
@@ -39,7 +38,7 @@ export class AnthropicChatModel extends VercelChatModel {
   }
 
   protected get rejectsForcedToolChoice(): boolean {
-    return NO_FORCED_TOOL_CHOICE_PREFIXES.some((prefix) => this.modelId.startsWith(prefix));
+    return CLAUDE_WITHOUT_FORCED_TOOL_CHOICE.test(this.modelId);
   }
 
   protected async transformInput(

@@ -68,7 +68,8 @@ _DEFAULT_TIMEOUT_FALLBACK = 600.0
 
 # Claude models that answer a forced `tool_choice` (`any` / `tool`) with an HTTP 400. Matched anywhere in the id, so
 # dated snapshots and the Bedrock / Vertex spellings are covered while `claude-opus-5` / `claude-sonnet-5` are not.
-_CLAUDE_WITHOUT_FORCED_TOOL_CHOICE = re.compile(r"claude-(?:opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)")
+# The lookahead keeps the date of a snapshot such as `claude-fable-5-20261101` from being read as a minor version.
+_CLAUDE_WITHOUT_FORCED_TOOL_CHOICE = re.compile(r"claude-(?:(?:opus|sonnet)-5-[56]|(?:fable|mythos)-5-[12])(?!\d)")
 
 # Claude models that answer any `temperature` other than 1 with a 400: Opus 4.7+, Sonnet 5+, Haiku 5+, Fable, Mythos.
 # Also matches Bedrock (`anthropic.claude-sonnet-5-v1:0`) and Vertex AI (`claude-opus-5-5@...`) model IDs.
