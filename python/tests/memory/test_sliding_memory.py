@@ -14,6 +14,16 @@ from beeai_framework.memory.errors import ResourceError
 from beeai_framework.memory.sliding_memory import SlidingMemory, SlidingMemoryConfig
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("size", [0, -1])
+def test_invalid_size_raises(size: int) -> None:
+    # A non-positive window can never hold a message: the default removal selector would crash
+    # with an IndexError on the first add. Reject the configuration up front, like TokenMemory
+    # does for an invalid capacity_threshold.
+    with pytest.raises(ValueError, match='"size" must be a positive integer'):
+        SlidingMemory(SlidingMemoryConfig(size=size))
+
+
 @pytest.mark.asyncio
 @pytest.mark.unit
 async def test_keeps_messages_within_size() -> None:
