@@ -204,6 +204,7 @@ class WatsonxOrchestrateAgent(BaseAgent[WatsonxOrchestrateAgentOutput]):
             api_key=self._api_key,
             auth_type=self._auth_type,
         )
+        cloned.middlewares.extend(self.middlewares)
         cloned.emitter = await self.emitter.clone()
         return cloned
 

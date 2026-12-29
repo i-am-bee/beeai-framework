@@ -140,6 +140,7 @@ class ACPAgent(BaseAgent[ACPAgentOutput]):
 
     async def clone(self) -> "ACPAgent":
         cloned = ACPAgent(self._name, url=self._url, memory=await self.memory.clone())
+        cloned.middlewares.extend(self.middlewares)
         cloned.emitter = await self.emitter.clone()
         return cloned
 
