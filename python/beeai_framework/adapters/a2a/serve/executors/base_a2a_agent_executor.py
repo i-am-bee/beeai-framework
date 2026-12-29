@@ -4,6 +4,7 @@
 from typing_extensions import TypeVar, override
 
 from beeai_framework.adapters.a2a.agents._utils import convert_a2a_to_framework_message
+from beeai_framework.adapters.a2a.serve._run import A2ARun
 from beeai_framework.adapters.a2a.serve.executors.base_a2a_executor import BaseA2AExecutor
 from beeai_framework.backend.message import (
     AnyMessage,
@@ -15,8 +16,6 @@ from beeai_framework.utils.cloneable import Cloneable
 try:
     import a2a.helpers as a2a_helpers
     import a2a.server.agent_execution as a2a_agent_execution
-    import a2a.server.events as a2a_events
-    import a2a.server.tasks as a2a_server_tasks
     import a2a.types as a2a_types
 except ModuleNotFoundError as e:
     raise ModuleNotFoundError(
@@ -40,66 +39,61 @@ class BaseA2AAgentExecutor(BaseA2AExecutor[AnyAgentLike]):
         memory_manager: MemoryManager,
         send_trajectory: bool | None = True,
         execution: AgentExecutionConfig | None = None,
+        input_timeout: float | None = None,
     ) -> None:
-        super().__init__(runnable=agent, agent_card=agent_card, memory_manager=memory_manager)
+        super().__init__(
+            runnable=agent, agent_card=agent_card, memory_manager=memory_manager, input_timeout=input_timeout
+        )
         self._send_trajectory = send_trajectory
         self._execution_options = agent_execution_options(execution)
 
     @override
-    async def execute(
-        self,
-        context: a2a_agent_execution.RequestContext,
-        event_queue: a2a_events.EventQueue,
-    ) -> None:
+    async def _process_run(self, run: A2ARun) -> None:
         agent: AnyAgentLike = self._runnable
-        updater = a2a_server_tasks.TaskUpdater(event_queue, context.task_id, context.context_id)  # type: ignore[arg-type]
-        # registered before any await, so a cancel() that arrives during the setup still aborts this run
-        with self._abort_signal(context.task_id) as signal:
-            if not context.current_task:
-                if not context.message:
-                    raise ValueError("No message found in the request context.")
-                # a2a-sdk 1.x rejects status updates of a new task until the task itself is enqueued
-                task = a2a_helpers.new_task_from_user_message(context.message)
-                context.current_task = task
-                await event_queue.enqueue_event(task)
+        context, updater, signal = run.context, run.updater, run.signal
+        if not context.current_task:
+            if not context.message:
+                raise ValueError("No message found in the request context.")
+            # a2a-sdk 1.x rejects status updates of a new task until the task itself is enqueued
+            task = a2a_helpers.new_task_from_user_message(context.message)
+            context.current_task = task
+            await run.event_queue.enqueue_event(task)
 
-            cloned_agent = await agent.clone() if isinstance(agent, Cloneable) else agent
-            # pyrefly: ignore [bad-argument-type]
-            await init_agent_memory(cloned_agent, self._memory_manager, context.context_id)
-            new_messages = _extract_request_messages(context)
+        cloned_agent = await agent.clone() if isinstance(agent, Cloneable) else agent
+        # pyrefly: ignore [bad-argument-type]
+        await init_agent_memory(cloned_agent, self._memory_manager, context.context_id)
+        new_messages = _extract_request_messages(context)
 
-            # cancel() has already reported the canceled status for this task
+        # cancel() has already reported the canceled status for this task
+        if signal.aborted:
+            return
+
+        await updater.start_work()
+        try:
+            # pyrefly: ignore [missing-attribute]
+            response = await cloned_agent.run(new_messages, signal=signal, **self._execution_options).observe(
+                lambda emitter: self._process_events(emitter, context, updater) if self._send_trajectory else ...
+            )
             if signal.aborted:
                 return
 
-            await updater.start_work()
-            try:
-                # pyrefly: ignore [missing-attribute]
-                response = await cloned_agent.run(new_messages, signal=signal, **self._execution_options).observe(
-                    lambda emitter: self._process_events(emitter, context, updater) if self._send_trajectory else ...
+            await updater.complete(
+                a2a_helpers.new_text_message(
+                    response.last_message.text,
+                    context_id=context.context_id,
+                    task_id=context.task_id,
                 )
-                if signal.aborted:
-                    return
+            )
 
-                await updater.complete(
-                    a2a_helpers.new_text_message(
-                        response.last_message.text,
-                        context_id=context.context_id,
-                        task_id=context.task_id,
-                    )
-                )
-
-            except Exception as e:
-                # cancel() has already reported the canceled status; any abort it didn't cause
-                # (e.g. a timeout) leaves the signal untouched and is still reported
-                if signal.aborted:
-                    return
-                logger.exception("Exception during execution")
-                await updater.failed(
-                    message=a2a_helpers.new_text_message(
-                        str(e), context_id=context.context_id, task_id=context.task_id
-                    ),
-                )
+        except Exception as e:
+            # cancel() has already reported the canceled status; any abort it didn't cause
+            # (e.g. a timeout) leaves the signal untouched and is still reported
+            if signal.aborted:
+                return
+            logger.exception("Exception during execution")
+            await updater.failed(
+                message=a2a_helpers.new_text_message(str(e), context_id=context.context_id, task_id=context.task_id),
+            )
 
 
 def _extract_request_messages(context: a2a_agent_execution.RequestContext) -> list[AnyMessage]:

@@ -108,6 +108,20 @@ class A2AServerMetadata(TypedDict, total=False):
     execution: AgentExecutionConfig
     """Run defaults for built-in agents. Fields set to None retain the agent's defaults."""
 
+    input_timeout: float
+    """
+    Seconds a run waits for the client to answer a question (e.g. a tool approval) before it fails. Defaults to 300.
+    """
+
+
+class _RequestHandler(a2a_request_handlers.DefaultRequestHandler):
+    @override
+    async def aclose(self) -> None:
+        # the handler stops only the active requests, not the runs that wait for an answer of the client
+        if isinstance(self.agent_executor, BaseA2AExecutor):
+            await self.agent_executor.aclose()
+        await super().aclose()
+
 
 class A2AServer(
     Server[
@@ -141,7 +155,7 @@ class A2AServer(
             metadata.get("url", address if self._config.protocol == "grpc" else f"http://{address}"),
         )
 
-        request_handler = a2a_request_handlers.DefaultRequestHandler(
+        request_handler = _RequestHandler(
             agent_executor=executor,
             task_store=metadata.get("task_store", None) or a2a_server_tasks.InMemoryTaskStore(),
             agent_card=executor.agent_card,
@@ -320,6 +334,7 @@ def _react_agent_factory(
         memory_manager=memory_manager,
         send_trajectory=metadata.get("send_trajectory", None) if metadata is not None else None,
         execution=metadata.get("execution", None) if metadata is not None else None,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
     )
 
 
@@ -336,6 +351,7 @@ def _tool_calling_agent_factory(
         memory_manager=memory_manager,
         send_trajectory=metadata.get("send_trajectory", None) if metadata is not None else None,
         execution=metadata.get("execution", None) if metadata is not None else None,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
     )
 
 
@@ -352,6 +368,7 @@ def _requirement_agent_factory(
         memory_manager=memory_manager,
         send_trajectory=metadata.get("send_trajectory", None) if metadata is not None else None,
         execution=metadata.get("execution", None) if metadata is not None else None,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
     )
 
 
@@ -366,6 +383,7 @@ def _runnable_factory(
         runnable=runnable,
         agent_card=_create_agent_card(metadata or {}, runnable),
         memory_manager=memory_manager,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
     )
 
 
