@@ -391,7 +391,10 @@ export class Emitter<T = Record<keyof any, Callback<unknown>>> extends Serializa
     });
     this.parentPipe = undefined;
     this.initialized = true;
-    listeners.forEach(({ raw, callback, options }) => this.match(raw, callback, options));
+    listeners
+      .slice()
+      .reverse()
+      .forEach(({ raw, callback, options }) => this.match(raw, callback, options));
     if (parent) {
       this.attachParent(parent);
     }
