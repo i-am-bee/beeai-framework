@@ -4,12 +4,9 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterable, Callable
-from copy import copy
 from typing import Any, TypeVar, cast
 
 from beeai_framework.adapters.openai.serve._types import OpenAIEvent
-from beeai_framework.agents.requirement import RequirementAgent
-from beeai_framework.agents.requirement.requirements.ask_permission import AskPermissionRequirement
 from beeai_framework.backend import AnyMessage, ChatModel
 from beeai_framework.runnable import AnyRunnable, RunnableOutput
 from beeai_framework.utils.cloneable import Cloneable
@@ -18,20 +15,7 @@ T = TypeVar("T", bound=AnyRunnable)
 
 
 async def _clone_runnable(runnable: T) -> T:
-    cloned = await runnable.clone() if isinstance(runnable, Cloneable) else runnable
-    if isinstance(cloned, RequirementAgent):
-        # RequirementAgent.clone shares requirements. Remembered approvals must belong
-        # to this invocation, never to another caller of the registered agent.
-        # TODO: Stopgap that reaches into private state. Move this into RequirementAgent.clone
-        # (cloning requirements with their state), which also fixes the A2A/ACP adapters.
-        cloned._requirements = [
-            copy(requirement) if isinstance(requirement, AskPermissionRequirement) else requirement
-            for requirement in cloned._requirements
-        ]
-        for requirement in cloned._requirements:
-            if isinstance(requirement, AskPermissionRequirement):
-                requirement._state = requirement._state.copy()
-    return cast(T, cloned)
+    return cast(T, await runnable.clone()) if isinstance(runnable, Cloneable) else runnable
 
 
 class OpenAIModel:
