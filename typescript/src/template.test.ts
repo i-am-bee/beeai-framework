@@ -126,6 +126,41 @@ describe("Prompt Template", () => {
     });
   });
 
+  describe("Serialization", () => {
+    const schema = z.object({ value: z.any() });
+
+    it.each(["{{value}}", "{{{value}}}", "{{&value}}"])("Throws on an object in %s", (template) => {
+      for (const value of [{ a: 1 }, [{ a: 1 }], ["a", { a: 1 }], new Map()]) {
+        for (const escape of [true, false]) {
+          expect(() => new PromptTemplate({ schema, template, escape }).render({ value })).toThrow(
+            ValidationPromptTemplateError,
+          );
+        }
+      }
+    });
+
+    it.each(["{{value}}", "{{{value}}}", "{{#value}}{{.}}{{/value}}"])(
+      "Keeps a text that looks like a serialized object in %s",
+      (template) => {
+        for (const value of [
+          "Why does my page show [object Object]?",
+          "Summarize the [object storage](https://example.com/storage) docs",
+          ["[object Object]"],
+        ]) {
+          expect(new PromptTemplate({ schema, template }).render({ value })).toBe(String(value));
+        }
+      },
+    );
+
+    it("Keeps a template that contains such a text", () => {
+      const template = new PromptTemplate({
+        schema,
+        template: "Never print [object Object]. {{value}}",
+      });
+      expect(template.render({ value: "Hi" })).toBe("Never print [object Object]. Hi");
+    });
+  });
+
   describe("Functions", () => {
     it("Trims", () => {
       const template = new PromptTemplate({
