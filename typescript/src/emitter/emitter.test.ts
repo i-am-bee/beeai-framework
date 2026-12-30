@@ -265,4 +265,28 @@ describe("Emitter", () => {
     await emitter.emit("event", null);
     expect(arr).toEqual([5, 4, 3, 2, 1, 0, -1]);
   });
+
+  it("Preserves listener order when cloning", async () => {
+    const emitter = new Emitter();
+    const arr: string[] = [];
+    emitter.on("event", () => arr.push("a"), { isBlocking: true });
+    emitter.on("event", () => arr.push("b"), { isBlocking: true });
+    emitter.on("event", () => arr.push("c"), { isBlocking: true });
+    emitter.on("event", () => arr.push("high"), { priority: 2, isBlocking: true });
+    emitter.on("event", () => arr.push("low"), { priority: -1, isBlocking: true });
+
+    const expected = ["high", "a", "b", "c", "low"];
+    await emitter.emit("event", null);
+    expect(arr).toEqual(expected);
+
+    const clone = await emitter.clone();
+    arr.length = 0;
+    await clone.emit("event", null);
+    expect(arr).toEqual(expected);
+
+    const doubleClone = await clone.clone();
+    arr.length = 0;
+    await doubleClone.emit("event", null);
+    expect(arr).toEqual(expected);
+  });
 });
