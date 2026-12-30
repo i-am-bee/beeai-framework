@@ -147,6 +147,10 @@ describe("AmazonBedrockChatModel forced tool choice", () => {
     "global.anthropic.claude-opus-5-5-20261101-v1:0",
     "anthropic.claude-fable-5-1",
     "eu.anthropic.claude-mythos-5-1",
+    "global.anthropic.claude-opus-5-6",
+    "us.anthropic.claude-sonnet-5-6",
+    "global.anthropic.claude-fable-5-2",
+    "us.anthropic.claude-mythos-5-2",
   ])(
     "asks %s for the tool call through the response format instead of a forced tool choice",
     async (modelId) => {
@@ -157,6 +161,16 @@ describe("AmazonBedrockChatModel forced tool choice", () => {
       }
     },
   );
+
+  it.each([
+    "global.anthropic.claude-opus-5-6",
+    "us.anthropic.claude-sonnet-5-6",
+    "global.anthropic.claude-fable-5-2",
+    "us.anthropic.claude-mythos-5-2",
+  ])("requests the native structured output from %s", async (modelId) => {
+    const { body } = await run(modelId, "required");
+    expect(body.additionalModelRequestFields.output_config.format.type).toBe("json_schema");
+  });
 
   it("preserves tool calls and results in the second Converse request", async () => {
     const { body, calls } = await run("us.anthropic.claude-sonnet-5-5", "required", true);
@@ -192,13 +206,14 @@ describe("AmazonBedrockChatModel forced tool choice", () => {
     expect(llm.toolChoiceSupport).toEqual(["none", "auto"]);
   });
 
-  it.each(["us.anthropic.claude-opus-5-v1:0", "us.anthropic.claude-sonnet-4-5-20250929-v1:0"])(
-    "keeps the forced tool choice on %s",
-    async (modelId) => {
-      const { body, calls } = await run(modelId, "required");
-      expect(body.toolConfig.toolChoice).toEqual({ any: {} });
-      expect(body.toolConfig.tools).toHaveLength(2);
-      expect(calls.map((call) => call.toolName)).toEqual(["get_weather"]);
-    },
-  );
+  it.each([
+    "us.anthropic.claude-opus-5-v1:0",
+    "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "anthropic.claude-fable-5-20261101-v1:0",
+  ])("keeps the forced tool choice on %s", async (modelId) => {
+    const { body, calls } = await run(modelId, "required");
+    expect(body.toolConfig.toolChoice).toEqual({ any: {} });
+    expect(body.toolConfig.tools).toHaveLength(2);
+    expect(calls.map((call) => call.toolName)).toEqual(["get_weather"]);
+  });
 });
