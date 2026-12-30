@@ -77,7 +77,8 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
   private readonly cleanups: (() => void)[] = [];
 
   private output = new ChatModelOutput([]);
-  private buffer = "";
+  /** Streamed output per tool call id, as a response can call the target tool more than once. */
+  private readonly buffers = new Map<string, string>();
   private delta = "";
 
   public readonly emitter: Emitter<StreamToolCallMiddlewareCallbacks<T>>;
@@ -97,7 +98,7 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
 
   reset() {
     this.output = new ChatModelOutput([]);
-    this.buffer = "";
+    this.buffers.clear();
     this.delta = "";
   }
 
@@ -114,7 +115,7 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
   }
 
   isEmpty() {
-    return this.buffer.length === 0;
+    return [...this.buffers.values()].every((buffer) => buffer.length === 0);
   }
 
   bind(ctx: RunContext<RunInstance>): void {
@@ -165,7 +166,7 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
     };
   }
 
-  private async process(toolName: string, args: any): Promise<void> {
+  private async process(toolName: string, args: any, toolCallId = ""): Promise<void> {
     if (toolName !== this.target.name) {
       return;
     }
@@ -182,8 +183,8 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
       if (!isString(output)) {
         output = JSON.stringify(output);
       }
-      this.delta = output.slice(this.buffer.length);
-      this.buffer = output;
+      this.delta = output.slice(this.buffers.get(toolCallId)?.length ?? 0);
+      this.buffers.set(toolCallId, output);
 
       if (!this.delta) {
         return;
@@ -229,7 +230,7 @@ export class StreamToolCallMiddleware<T = any> extends Middleware<RunInstance> {
     const toolCalls = this.output.getToolCalls();
     if (toolCalls.length > 0) {
       for (const toolCall of toolCalls) {
-        await this.process(toolCall.toolName, toolCall.input);
+        await this.process(toolCall.toolName, toolCall.input, toolCall.toolCallId);
       }
       return;
     }
