@@ -30,3 +30,19 @@ async def test_splice_with_negative_delete_count_deletes_nothing() -> None:
 
     assert deleted == []
     assert memory.messages == messages
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_read_only_memory_isolates_list_mutations_and_reflects_source_updates() -> None:
+    memory = UnconstrainedMemory()
+    first = UserMessage("first")
+    await memory.add(first)
+    view = memory.as_read_only()
+
+    view.messages.clear()
+    assert memory.messages == [first]
+
+    second = UserMessage("second")
+    await memory.add(second)
+    assert view.messages == [first, second]
