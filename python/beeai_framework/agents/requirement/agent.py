@@ -279,7 +279,7 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             llm=await self._llm.clone(),
             memory=await self._memory.clone(),
             tools=[await tool.clone() for tool in self._tools],
-            requirements=self._requirements.copy(),
+            requirements=[await requirement.clone() for requirement in self._requirements],
             templates=self._templates.model_dump(),
             tool_call_checker=(
                 self._tool_call_checker.config.model_copy()
