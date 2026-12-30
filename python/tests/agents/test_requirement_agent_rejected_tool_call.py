@@ -8,7 +8,7 @@ from beeai_framework.agents.requirement.requirements.conditional import Conditio
 from beeai_framework.backend import AssistantMessage
 from beeai_framework.backend.errors import ChatModelToolCallError
 from beeai_framework.tools import tool
-from tests.agents._scripted import ScriptedChatModel, tool_call_message
+from tests.agents._scripted import ScriptedChatModel, final_answer_message, tool_call_message
 
 
 @tool()
@@ -58,3 +58,29 @@ async def test_plain_text_reply_is_still_accepted_as_the_final_answer() -> None:
     response = await agent.run("go")
 
     assert response.last_message.text == "plain text answer"
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_agent_that_cannot_stop_yet_recovers_from_rejected_tool_calls() -> None:
+    llm = ScriptedChatModel(
+        [
+            # one more than the retries of a single step
+            *[[tool_call_message("missing_tool", {}, call_id="call_missing")] for _ in range(4)],
+            [tool_call_message("hello", {}, call_id="call_hello")],
+            [tool_call_message("secret", {}, call_id="call_secret")],
+            [final_answer_message("done")],
+        ]
+    )
+    agent = RequirementAgent(
+        llm=llm,
+        tools=[hello, secret],
+        requirements=[
+            ConditionalRequirement(hello, min_invocations=1),
+            ConditionalRequirement(secret, min_invocations=1),
+        ],
+    )
+
+    response = await agent.run("go")
+
+    assert response.last_message.text == "done"

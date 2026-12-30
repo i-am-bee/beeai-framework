@@ -122,9 +122,9 @@ class RequirementAgentRunner:
 
             return response
         except ChatModelToolCallError as e:
-            # A rejected tool call is not a user-facing answer. Only a text reply that failed to
-            # become a tool call can fall through and be treated as plain text.
-            if e.response is not None and e.response.get_tool_calls():
+            # Text becomes the final answer once the agent may stop, and a rejected tool call is not an answer.
+            # Before that, the agent only asks the model again, so the run can still recover.
+            if request.can_stop and e.response is not None and e.response.get_tool_calls():
                 raise e
 
             generated_content = e.generated_content or (e.response.get_text_content() if e.response else "")
