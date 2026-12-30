@@ -102,7 +102,8 @@ export class RequirementAgentRunner {
         .catch((err) => {
           if (err instanceof ChatModelToolCallError && request.canStop) {
             const { generatedContent, response: errorResponse } = err.data;
-            if (generatedContent) {
+            // A rejected tool call is not an answer, only a text reply that never became a call is.
+            if (generatedContent && !errorResponse?.getToolCalls().length) {
               return new ChatModelOutput(
                 [new AssistantMessage(generatedContent)],
                 errorResponse?.usage,
