@@ -39,6 +39,15 @@ export class ChatCompletionAPI {
       return;
     }
 
+    // Abort the agent run if the client disconnects early. The request emits "close" as soon as its body
+    // is read, so only the response tells that the connection is gone.
+    const controller = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) {
+        controller.abort();
+      }
+    });
+
     try {
       const messages = transformRequestMessages(requestBody.messages || []);
       const agent = await this.modelFactory(requestBody.model);
@@ -54,12 +63,6 @@ export class ChatCompletionAPI {
         res.setHeader("Content-Type", "text/event-stream");
         res.setHeader("Cache-Control", "no-cache");
         res.setHeader("Connection", "keep-alive");
-
-        // Abort the agent run if the client disconnects early
-        const controller = new AbortController();
-        req.on("close", () => {
-          controller.abort();
-        });
 
         try {
           await clonedAgent
@@ -124,6 +127,9 @@ export class ChatCompletionAPI {
             res.write(`data: [DONE]\n\n`);
           }
         } catch (error) {
+          if (controller.signal.aborted) {
+            throw error; // nobody is left to receive an error chunk
+          }
           logger.error(error, "Error during streaming agent run");
           if (!res.writableEnded && !res.destroyed) {
             // Send an error chunk so the client can detect failure
@@ -148,7 +154,7 @@ export class ChatCompletionAPI {
           }
         }
       } else {
-        const result = await clonedAgent.run({ prompt: null });
+        const result = await clonedAgent.run({ prompt: null }, { signal: controller.signal });
 
         const response: ChatCompletionResponse = {
           id: `chatcmpl-${randomUUID()}`,
@@ -175,6 +181,10 @@ export class ChatCompletionAPI {
         res.json(response);
       }
     } catch (error) {
+      if (controller.signal.aborted) {
+        logger.debug("The client disconnected, the agent run was aborted");
+        return;
+      }
       logger.error(error, "Error handling /chat/completions request");
       if (!res.headersSent) {
         res.status(500).json({ error: String(error) });

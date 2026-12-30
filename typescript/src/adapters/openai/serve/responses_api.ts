@@ -57,6 +57,15 @@ export class ResponsesAPI {
       return;
     }
 
+    // Abort the agent run if the client disconnects early. The request emits "close" as soon as its body
+    // is read, so only the response tells that the connection is gone.
+    const controller = new AbortController();
+    res.on("close", () => {
+      if (!res.writableFinished) {
+        controller.abort();
+      }
+    });
+
     try {
       const messages: Message[] = [];
 
@@ -158,12 +167,6 @@ export class ResponsesAPI {
         };
         sendEvent("response.content_part.added", contentPartAddedEvent);
 
-        // Abort the agent run if the client disconnects early
-        const controller = new AbortController();
-        req.on("close", () => {
-          controller.abort();
-        });
-
         try {
           // Use .observe() to subscribe to the run-scoped emitter — the correct
           // BeeAI pattern for intercepting agent events during a run.
@@ -259,6 +262,9 @@ export class ResponsesAPI {
           };
           sendEvent("response.completed", completedEvent);
         } catch (error) {
+          if (controller.signal.aborted) {
+            throw error; // nobody is left to receive an error event
+          }
           const errorEvent: ResponsesStreamError = {
             type: "error",
             code: "500",
@@ -272,7 +278,7 @@ export class ResponsesAPI {
           res.end();
         }
       } else {
-        const result = await clonedAgent.run({ prompt: null });
+        const result = await clonedAgent.run({ prompt: null }, { signal: controller.signal });
 
         const messageContent: ResponsesMessageContent = {
           type: "output_text",
@@ -304,6 +310,10 @@ export class ResponsesAPI {
         res.json(response);
       }
     } catch (error) {
+      if (controller.signal.aborted) {
+        logger.debug("The client disconnected, the agent run was aborted");
+        return;
+      }
       logger.error(error, "Error handling /responses request");
       if (!res.headersSent) {
         res.status(500).json({ error: String(error) });
