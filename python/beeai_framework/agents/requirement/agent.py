@@ -1,5 +1,6 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
+from asyncio import CancelledError
 from collections.abc import Sequence
 from typing import Any
 
@@ -25,14 +26,17 @@ from beeai_framework.agents.tool_calling.utils import ToolCallChecker, ToolCallC
 from beeai_framework.backend import AnyMessage
 from beeai_framework.backend.chat import ChatModel
 from beeai_framework.backend.message import (
+    AssistantMessage,
     MessageTextContent,
+    ToolMessage,
     UserMessage,
 )
 from beeai_framework.context import RunContext, RunMiddlewareType
 from beeai_framework.emitter import Emitter
+from beeai_framework.errors import AbortError
 from beeai_framework.memory.base_memory import BaseMemory
 from beeai_framework.memory.unconstrained_memory import UnconstrainedMemory
-from beeai_framework.memory.utils import extract_last_tool_exchange
+from beeai_framework.memory.utils import TEMP_MESSAGE_META_KEY, extract_last_tool_exchange, omit_unanswered_tool_calls
 from beeai_framework.runnable import runnable_entry
 from beeai_framework.template import PromptTemplate
 from beeai_framework.tools import AnyTool
@@ -196,6 +200,15 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             await runner.add_messages(self.memory.messages)
             await runner.add_messages(new_messages)
             final_state = await runner.run()
+        except (AbortError, CancelledError) as e:
+            # Keep the finished part of the stopped turn, so the next turn knows what was
+            # already done. The abort itself is raised as before.
+            # A run stopped through its abort signal surfaces here as a cancellation of the
+            # run task (the caller still sees the AbortError), while a cancellation from
+            # outside, with the signal intact, is not an abort and saves nothing.
+            if self._save_intermediate_steps and (isinstance(e, AbortError) or RunContext.get().signal.aborted):
+                await self._save_aborted_turn(runner)
+            raise
         finally:
             runner.destroy()
 
@@ -211,6 +224,44 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             output_structured=final_state.result,
             state=final_state,
         )
+
+    async def _save_aborted_turn(self, runner: RequirementAgentRunner) -> None:
+        """Save the finished part of a stopped turn to the agent's memory.
+
+        Only the messages of this turn are considered: if no tool call of the turn has a
+        result, the memory stays as it was. Calls without a result are left out (chat APIs
+        reject them), and a short note at the end says the turn was stopped and names the
+        interrupted call, whose effect is unknown.
+        """
+        history_size = len(self.memory.messages)
+        messages = [message for message in runner.state.memory.messages if not message.meta.get(TEMP_MESSAGE_META_KEY)]
+        if not any(isinstance(message, ToolMessage) for message in messages[history_size:]):
+            return
+
+        answered = {
+            result.tool_call_id
+            for message in messages
+            if isinstance(message, ToolMessage)
+            for result in message.get_tool_results()
+        }
+        interrupted = list(
+            dict.fromkeys(
+                call.tool_name
+                for message in messages
+                if isinstance(message, AssistantMessage)
+                for call in message.get_tool_calls()
+                if call.id not in answered
+            )
+        )
+
+        note = "The run was stopped before this turn was complete."
+        if len(interrupted) == 1:
+            note += f" The tool call '{interrupted[0]}' was interrupted, so it may or may not have taken effect."
+        elif interrupted:
+            names = ", ".join(f"'{name}'" for name in interrupted)
+            note += f" The tool calls {names} were interrupted, so they may or may not have taken effect."
+
+        await self.memory.replace([*omit_unanswered_tool_calls(messages), AssistantMessage(note)])
 
     def _process_input(
         self, input: str | list[AnyMessage], backstory: str | None, expected_output: Any
