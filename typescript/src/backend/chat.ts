@@ -691,8 +691,12 @@ export class ChatModelOutput extends Serializable {
               }
             }
 
-            if (chunk.toolCallId && messagesByToolCallId.has(chunk.toolCallId)) {
-              messagesByToolCallId.get(chunk.toolCallId)!.content.push(chunk);
+            const target = messagesByToolCallId.get(chunk.toolCallId);
+            if (chunk.toolCallId && target === msg) {
+              // pushing to the content that is being iterated would never end
+              filteredChunks.push(chunk);
+            } else if (chunk.toolCallId && target) {
+              target.content.push(chunk);
             } else if (chunk.toolCallId) {
               messagesByToolCallId.set(chunk.toolCallId, msg);
               filteredChunks.push(chunk);

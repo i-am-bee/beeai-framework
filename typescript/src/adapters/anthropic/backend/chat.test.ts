@@ -177,6 +177,10 @@ describe("AnthropicChatModel forced tool choice", () => {
     "claude-opus-5-5-20261101",
     "claude-fable-5-1",
     "claude-mythos-5-1",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
   ])(
     "asks %s for the tool call through structured output instead of a forced tool choice",
     async (modelId) => {
@@ -192,7 +196,7 @@ describe("AnthropicChatModel forced tool choice", () => {
     },
   );
 
-  it.each(["claude-opus-5", "claude-sonnet-4-5"])(
+  it.each(["claude-opus-5", "claude-sonnet-4-5", "claude-haiku-5-5", "claude-fable-5-20261101"])(
     "keeps the forced tool choice on %s",
     async (modelId) => {
       const { body, toolCalls } = await run(modelId, "required");

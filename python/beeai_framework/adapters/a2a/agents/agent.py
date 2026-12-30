@@ -202,6 +202,9 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
             # send request
             try:
                 request = a2a_types.SendMessageRequest(message=self.convert_to_a2a_message(input))
+                # if this run fails, the task may be gone on the server: resending its id would fail every later run
+                self._task_id = None
+
                 async for event in client.send_message(request, context=a2a_context):
                     last_event = event
 
@@ -211,8 +214,6 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
                         task = _merge_task_event(task, event)
                         task_id, context_id = task.id, task.context_id
 
-                    if task_id and task_id != self._task_id:
-                        self._task_id = task_id
                     if context_id and context_id != self._context_id:
                         self._context_id = context_id
                     if task_id and task_id not in self._reference_task_ids:
@@ -221,11 +222,12 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
                     if event.HasField("message"):
                         messages.append(event.message)
 
-                    elif event.HasField("status_update") and event.status_update.status.state in _TERMINAL_TASK_STATES:
-                        self._task_id = None
-
-                        if event.status_update.status.HasField("message"):
-                            messages.append(event.status_update.status.message)
+                    elif (
+                        event.HasField("status_update")
+                        and event.status_update.status.state in _TERMINAL_TASK_STATES
+                        and event.status_update.status.HasField("message")
+                    ):
+                        messages.append(event.status_update.status.message)
 
                     await context.emitter.emit("update", A2AAgentUpdateEvent(value=event))
 
@@ -233,8 +235,10 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
                 if last_event is None:
                     raise AgentError("No result received from agent.")
 
-                if task and task.status.state in _TERMINAL_TASK_STATES:
-                    self._task_id = None
+                # the next run continues a task that is still open (e.g. waiting for input); a message reply may carry
+                # a task id without a stored task
+                if task and task.status.state not in _TERMINAL_TASK_STATES:
+                    self._task_id = task.id
 
                 # an artifact or a message sent before the failure must not pass for the answer
                 if task and task.status.state in _UNSUCCESSFUL_TASK_STATES:
@@ -312,6 +316,9 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
     def set_run_params(
         self, *, context_id: str | None, task_id: str | None, clear_context: bool | None = False
     ) -> None:
+        # a task belongs to its context, so an open task is dropped when the context changes
+        if context_id and context_id != self._context_id:
+            self._task_id = None
         self._context_id = context_id or self._context_id
         self._task_id = task_id or self._task_id
         if clear_context:

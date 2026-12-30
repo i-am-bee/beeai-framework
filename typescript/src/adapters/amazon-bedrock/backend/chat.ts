@@ -26,8 +26,14 @@ const CLAUDE_WITHOUT_TEMPERATURE =
 // Claude models that answer a forced tool choice (`any` / `tool`) with a 400. Unlike the Anthropic provider,
 // @ai-sdk/amazon-bedrock still sends it to them, so ask for the tool call through the response format instead.
 // Same set as `_CLAUDE_WITHOUT_FORCED_TOOL_CHOICE` in the Python package; matched anywhere in the ID because
-// Bedrock IDs carry a region / vendor prefix (`us.anthropic.claude-sonnet-5-5-...`).
-const CLAUDE_WITHOUT_FORCED_TOOL_CHOICE = /claude-(?:opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)/;
+// Bedrock IDs carry a region / vendor prefix (`us.anthropic.claude-sonnet-5-5-...`). The lookahead keeps the date
+// of a snapshot such as `claude-fable-5-20261101` from being read as a minor version.
+const CLAUDE_WITHOUT_FORCED_TOOL_CHOICE =
+  /claude-(?:(?:opus|sonnet)-5-[56]|(?:fable|mythos)-5-[12])(?!\d)/;
+// The ones that older releases of @ai-sdk/amazon-bedrock take for their predecessor (`claude-opus-5`, ...). By default
+// those releases send the response format as a forced `json` tool, so the native structured output is requested.
+const CLAUDE_WITH_EXPLICIT_OUTPUT_FORMAT =
+  /claude-(?:(?:opus|sonnet)-5-6|(?:fable|mythos)-5-2)(?!\d)/;
 
 export class AmazonBedrockChatModel extends VercelChatModel {
   public readonly toolChoiceSupport: ChatModelToolChoiceSupport[] = this.rejectsForcedToolChoice
@@ -87,6 +93,15 @@ export class AmazonBedrockChatModel extends VercelChatModel {
         });
       }
       transformed = { ...transformed, tools: undefined, toolChoice: undefined };
+      if (CLAUDE_WITH_EXPLICIT_OUTPUT_FORMAT.test(this.modelId.toLowerCase())) {
+        transformed.providerOptions = {
+          ...transformed.providerOptions,
+          bedrock: {
+            ...transformed.providerOptions?.bedrock,
+            structuredOutputMode: "outputFormat",
+          },
+        };
+      }
     }
     return transformed;
   }

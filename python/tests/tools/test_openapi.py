@@ -9,7 +9,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from beeai_framework.tools import ToolError
+from beeai_framework.tools import ToolError, ToolInputValidationError
 from beeai_framework.tools.openapi import OpenAPITool
 
 YAML_SPEC = """
@@ -826,3 +826,52 @@ def test_init_with_null_info_and_explicit_name() -> None:
     tool = OpenAPITool(schema, name="CustomTool")
     assert tool.name == "customtool"
     assert tool.description
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("single_operation", [True, False])
+async def test_call_without_required_parameters_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, single_operation: bool
+) -> None:
+    schema = _schema(
+        "https://example.invalid",
+        "/pets/{petId}",
+        {"parameters": [{"$ref": "#/components/parameters/PetId"}]},
+    )
+    schema["components"] = {
+        "parameters": {"PetId": {"name": "petId", "in": "path", "required": True, "schema": {"type": "integer"}}}
+    }
+    [(method, _)] = schema["paths"]["/pets/{petId}"].items()
+    tool_input: dict[str, Any] = {}
+    if not single_operation:
+        schema["paths"]["/pets"] = {"get": {}}
+        tool_input = {"path": "/pets/{petId}", "method": method}
+    urls: list[str] = []
+
+    async def fake_request(self: httpx.AsyncClient, method: str, url: str, **kwargs: object) -> httpx.Response:
+        urls.append(url)
+        return httpx.Response(200, text="{}")
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
+    tool = OpenAPITool(schema)
+
+    with pytest.raises(ToolInputValidationError):
+        await tool.run(tool_input)
+    assert urls == []
+
+    await tool.run({**tool_input, "parameters": {"petId": 7}})
+    assert urls == ["https://example.invalid/pets/7"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("name", "required"), [("Authorization", False), ("X-Tenant", False), ("X-Trace", True)])
+def test_required_headers_from_the_configuration_are_not_asked_from_the_model(name: str, required: bool) -> None:
+    schema = _schema(
+        "https://example.invalid",
+        "/pets",
+        {"parameters": [{"name": name, "in": "header", "required": True, "schema": {"type": "string"}}]},
+    )
+    tool = OpenAPITool(schema, headers={"x-tenant": "mine"})
+
+    assert ("parameters" in tool.input_schema.model_json_schema().get("required", [])) is required

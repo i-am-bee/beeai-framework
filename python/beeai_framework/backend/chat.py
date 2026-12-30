@@ -743,6 +743,10 @@ class ChatModel(Runnable[ChatModelOutput]):
                 if not tool_call.id:
                     tool_call.id = f"call_{generate_random_string(8).lower()}"
 
+                if not tool_call.args.strip():
+                    # The model called a tool without any arguments.
+                    tool_call.args = "{}"
+
                 with contextlib.suppress(Exception):
                     parsed = parse_broken_json(tool_call.args)
                     if isinstance(parsed, str):

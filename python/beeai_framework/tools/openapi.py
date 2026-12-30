@@ -28,6 +28,9 @@ def _parameter_description(parameter: dict[str, Any]) -> str:
     return str(parameter.get("description") or schema.get("description") or parameter["name"])
 
 
+# OpenAPI ignores header parameters with these names; they come from the tool's configuration.
+_IGNORED_HEADER_PARAMETERS = ("accept", "content-type", "authorization")
+
 _COMPONENT_SCHEMAS_PREFIX = "#/components/schemas/"
 
 
@@ -257,6 +260,15 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
             for method, method_spec in path_spec.items()
         )
         skip_default_parameters = operations_count == 1
+        configured_headers = {*_IGNORED_HEADER_PARAMETERS, *(name.lower() for name in self.headers)}
+
+        def is_required_from_model(parameter: dict[str, Any]) -> bool:
+            # The model does not have to fill in a header that the tool's configuration provides.
+            if "$ref" in parameter:
+                parameter = get_referenced_object(self.open_api_schema, parameter["$ref"])
+            return bool(parameter.get("required")) and not (
+                parameter.get("in") == "header" and str(parameter.get("name")).lower() in configured_headers
+            )
 
         for path, path_spec in self.open_api_schema.get("paths", {}).items():
             for method, method_spec in path_spec.items():
@@ -332,6 +344,9 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
                     required.extend(["path", "method"])
                 if properties.get("body", False):
                     required.append("body")
+                if any(is_required_from_model(p) for p in operation_parameters):
+                    # Without this, a call that leaves out "parameters" is valid and goes out with an unfilled path.
+                    required.append("parameters")
 
                 schemas.append(
                     {
@@ -388,8 +403,7 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
                     raise ToolError(f"Invalid value for path parameter '{name}': {serialized}")
                 path = path.replace(f"{{{name}}}", quote(serialized, safe=""))
             elif location == "header":
-                # OpenAPI ignores header parameters with these names; they come from the tool's configuration.
-                if name.lower() in ("accept", "content-type", "authorization"):
+                if name.lower() in _IGNORED_HEADER_PARAMETERS:
                     continue
                 serialized = self._serialize_value(value)
                 if any(ord(char) < 32 or ord(char) == 127 for char in serialized):
