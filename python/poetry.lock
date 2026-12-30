@@ -10691,4 +10691,4 @@ wikipedia = ["wikipedia-api"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">= 3.11,<3.15"
-content-hash = "029171f97270739ec5574917611dfd1c62bd6aeedd898e8c0905002dca97f697"
+content-hash = "5abb90fad5b20b4619ab67067e50d00c937f92785dea625e6c003f2819d9f71c"
