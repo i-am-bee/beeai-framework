@@ -29,6 +29,7 @@ from typing_extensions import Unpack
 
 from beeai_framework.adapters.litellm.utils import (
     fix_double_escaped_tool_calls,
+    fix_empty_tool_calls,
     litellm_debug,
     parse_chat_model_usage,
     process_structured_output,
@@ -204,6 +205,7 @@ class LiteLLMChatModel(ChatModel, ABC):
         raw = await acompletion(**litellm_input)
         response_output = self._transform_output(raw)
         if not response_output.is_valid():
+            fix_empty_tool_calls(response_output)
             fix_double_escaped_tool_calls(response_output.get_tool_calls())
 
         if not response_output.is_valid():
@@ -255,6 +257,7 @@ class LiteLLMChatModel(ChatModel, ABC):
             raise ChatModelError("Stream response is empty.")
 
         if last_chunk:
+            fix_empty_tool_calls(last_chunk)
             fix_double_escaped_tool_calls(last_chunk.get_tool_calls())
             if last_chunk.is_valid():
                 text += last_chunk.get_text_content()

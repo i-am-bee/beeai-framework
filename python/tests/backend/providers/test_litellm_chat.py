@@ -1349,3 +1349,65 @@ class TestStreamIsClosed:
             await DummyLiteLLMChatModel().run([UserMessage("hi")], stream=True)
 
         assert stream.closed
+
+
+@tool
+def list_files() -> str:
+    """List the files in the workspace."""
+    return "a.txt"
+
+
+class TestToolCallWithoutArguments:
+    """OpenAI-compatible servers can send `arguments: ""` for a tool that takes no parameters."""
+
+    @staticmethod
+    async def _call(monkeypatch: pytest.MonkeyPatch, *, finish_reason: str, **options: Any) -> list[tuple[str, str]]:
+        tool_call = {
+            "index": 0,
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "list_files", "arguments": ""},
+        }
+
+        async def fake_acompletion(**kwargs: Any) -> LiteLLMModelResponse | AsyncGenerator[ModelResponseStream]:
+            if not kwargs["stream"]:
+                message = Message(content=None, role="assistant", tool_calls=[tool_call])
+                return LiteLLMModelResponse(
+                    id="chatcmpl-1",
+                    model="test-model",
+                    choices=[Choices(finish_reason=finish_reason, index=0, message=message)],
+                )
+
+            async def chunks() -> AsyncGenerator[ModelResponseStream]:
+                for delta, reason in ((Delta(tool_calls=[tool_call]), None), (Delta(), finish_reason)):
+                    choice = StreamingChoices(finish_reason=reason, index=0, delta=delta)
+                    yield ModelResponseStream(id="chatcmpl-1", model="test-model", choices=[choice])
+
+            return chunks()
+
+        monkeypatch.setattr("beeai_framework.adapters.litellm.chat.acompletion", fake_acompletion)
+        response = await DummyLiteLLMChatModel().run([UserMessage("What is here?")], tools=[list_files], **options)
+        return [(call.tool_name, call.args) for call in response.get_tool_calls()]
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "options",
+        [{"stream": False}, {"stream": True}, {"stream": True, "stream_partial_tool_calls": True}],
+    )
+    async def test_empty_arguments_become_an_empty_object(
+        self, monkeypatch: pytest.MonkeyPatch, options: dict[str, Any]
+    ) -> None:
+        assert await self._call(monkeypatch, finish_reason="tool_calls", **options) == [("list_files", "{}")]
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "options",
+        [{"stream": False}, {"stream": True}, {"stream": True, "stream_partial_tool_calls": True}],
+    )
+    async def test_cut_off_arguments_are_not_filled_in(
+        self, monkeypatch: pytest.MonkeyPatch, options: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ChatModelError):
+            await self._call(monkeypatch, finish_reason="length", **options)
