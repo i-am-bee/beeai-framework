@@ -175,6 +175,26 @@ export class PromptTemplate<T extends ZodType> extends Serializable {
       return value;
     };
 
+    // Mustache stringifies the result of a section function itself, so check it before that.
+    const renderSection = writer.renderSection.bind(writer);
+    writer.renderSection = (token, context, ...rest) => {
+      const lookup = context.lookup;
+      // Applies only to the lookup of the section itself, not to the tags inside of it.
+      context.lookup = (name) => {
+        context.lookup = lookup;
+        const value = context.lookup(name);
+        if (typeof value !== "function") {
+          return value;
+        }
+        return (...args: unknown[]) => {
+          const result = value.apply(context.view, args);
+          assertSerialized(result);
+          return result;
+        };
+      };
+      return renderSection(token, context, ...rest);
+    };
+
     const output = writer.render(
       this.config.template,
       view,
