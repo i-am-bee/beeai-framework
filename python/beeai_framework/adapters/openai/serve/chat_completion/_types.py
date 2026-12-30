@@ -40,7 +40,7 @@ class TextContentPart(BaseModel):
 
 class Image(BaseModel):
     url: str = Field(..., description="Either a URL of the image or the base64 encoded image data.")
-    detail: str | None = Field(..., description="Specifies the detail level of the image.")
+    detail: str | None = Field(None, description="Specifies the detail level of the image. Defaults to 'auto'.")
 
 
 class ImageContentPart(BaseModel):
