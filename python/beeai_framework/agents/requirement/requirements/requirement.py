@@ -80,9 +80,11 @@ class Requirement(ABC, Generic[T]):
 
     async def clone(self) -> Self:
         instance = type(self).__new__(self.__class__)
-        instance.name = self.name
-        instance.priority = self.priority
-        instance.enabled = self.enabled
+        # Subclasses can have attributes of their own, so copy all of them.
+        vars(instance).update(vars(self))
+        if "emitter" in vars(self):
+            instance.emitter = await self.emitter.clone()
+            instance.emitter.creator = instance
         instance.state = self.state.copy()
         instance.middlewares = self.middlewares.copy()
         return instance
