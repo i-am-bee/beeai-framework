@@ -122,6 +122,11 @@ class RequirementAgentRunner:
 
             return response
         except ChatModelToolCallError as e:
+            # A rejected tool call is not a user-facing answer. Only a text reply that failed to
+            # become a tool call can fall through and be treated as plain text.
+            if e.response is not None and e.response.get_tool_calls():
+                raise e
+
             generated_content = e.generated_content or (e.response.get_text_content() if e.response else "")
             if not generated_content:
                 raise e
