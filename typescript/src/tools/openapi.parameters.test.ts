@@ -349,3 +349,92 @@ describe("OpenAPITool parameter descriptions", () => {
     });
   });
 });
+
+describe("OpenAPITool component schemas", () => {
+  function bodySpec(schemas: Record<string, any>, body: any, parameters: any[] = []) {
+    return {
+      ...schema(),
+      components: { schemas },
+      paths: {
+        "/pets": {
+          post: {
+            parameters,
+            requestBody: { content: { "application/json": { schema: body } } },
+            responses: { "200": { description: "Created" } },
+          },
+        },
+      },
+    };
+  }
+
+  it("validates a request body that references a component schema", async () => {
+    const tool = createTool(
+      bodySpec(
+        {
+          Pet: {
+            type: "object",
+            properties: { name: { type: "string" }, owner: { $ref: "#/components/schemas/Owner" } },
+            required: ["name"],
+          },
+          Owner: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+        },
+        { $ref: "#/components/schemas/Pet" },
+      ),
+    );
+
+    await expect(
+      tool.run({ path: "/pets", method: "post", body: { owner: { id: 1 } } }),
+    ).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+
+    await tool.run({ path: "/pets", method: "post", body: { name: "Rex", owner: { id: 1 } } });
+    expect(fetch.mock.calls[0][1]?.body).toBe(JSON.stringify({ name: "Rex", owner: { id: 1 } }));
+  });
+
+  it("validates a request body whose component schema refers to itself", async () => {
+    const tool = createTool(
+      bodySpec(
+        {
+          Node: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              children: { type: "array", items: { $ref: "#/components/schemas/Node" } },
+            },
+            required: ["name"],
+          },
+        },
+        { $ref: "#/components/schemas/Node" },
+      ),
+    );
+
+    await expect(
+      tool.run({ path: "/pets", method: "post", body: { name: "a", children: [{}] } }),
+    ).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const body = { name: "a", children: [{ name: "b", children: [{ name: "c" }] }] };
+    await tool.run({ path: "/pets", method: "post", body });
+    expect(fetch.mock.calls[0][1]?.body).toBe(JSON.stringify(body));
+  });
+
+  it("validates a parameter that references a component schema", async () => {
+    const tool = createTool(
+      bodySpec({ Species: { type: "string", enum: ["cat", "dog"] } }, { type: "object" }, [
+        { name: "species", in: "query", schema: { $ref: "#/components/schemas/Species" } },
+      ]),
+    );
+
+    await expect(
+      tool.run({ path: "/pets", method: "post", parameters: { species: "fish" }, body: {} }),
+    ).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+
+    await tool.run({ path: "/pets", method: "post", parameters: { species: "cat" }, body: {} });
+    expect(request().url.searchParams.get("species")).toBe("cat");
+  });
+
+  it("does not add definitions to a spec without component schemas", () => {
+    expect(createTool().inputSchema()).not.toHaveProperty("$defs");
+  });
+});
