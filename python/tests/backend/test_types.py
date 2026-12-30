@@ -3,7 +3,7 @@
 
 import pytest
 
-from beeai_framework.backend import AssistantMessage, ChatModelOutput, UserMessage
+from beeai_framework.backend import AssistantMessage, ChatModelOutput, MessageToolCallContent, UserMessage
 from beeai_framework.backend.errors import EmptyChatModelResponseError
 from beeai_framework.backend.message import MessageFileContent
 from beeai_framework.backend.types import ChatModelUsage
@@ -127,3 +127,23 @@ def test_usage_merge_and_output_merge_keep_reasoning_tokens() -> None:
     target.merge(ChatModelOutput(output=[], usage=ChatModelUsage(reasoning_tokens=9)))
 
     assert target.usage.reasoning_tokens == 9
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("tool_call_id", ["call_1", ""])
+def test_output_joins_tool_call_chunks_of_one_message_with_the_same_id(tool_call_id: str) -> None:
+    # used to append to the message it was iterating over and never finish
+    result = ChatModelOutput(
+        output=[
+            AssistantMessage("Let me check."),
+            AssistantMessage(
+                [
+                    MessageToolCallContent(id=tool_call_id, tool_name="weather", args='{"city":'),
+                    MessageToolCallContent(id=tool_call_id, tool_name="", args='"Prague"}'),
+                ]
+            ),
+        ]
+    )
+
+    assert result.get_text_content() == "Let me check."
+    assert [(call.tool_name, call.args) for call in result.get_tool_calls()] == [("weather", '{"city":"Prague"}')]

@@ -150,8 +150,12 @@ class ChatModelOutput(RunnableOutput):
                         if not chunk.id and messages_by_tool_call_id:
                             chunk.id = next(reversed(messages_by_tool_call_id.keys()))
 
-                        if chunk.id in messages_by_tool_call_id:
-                            messages_by_tool_call_id[chunk.id].content.append(chunk)
+                        target = messages_by_tool_call_id.get(chunk.id)
+                        if target is msg:
+                            # appending to the content that is being iterated would never end
+                            filtered_chunks.append(chunk)
+                        elif target is not None:
+                            target.content.append(chunk)
                         else:
                             messages_by_tool_call_id[chunk.id] = msg
                             filtered_chunks.append(chunk)
