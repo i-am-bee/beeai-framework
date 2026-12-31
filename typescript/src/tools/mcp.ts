@@ -16,7 +16,6 @@ import { GetRunContext } from "@/context.js";
 import { Client as MCPClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { ListToolsResult } from "@modelcontextprotocol/sdk/types.js";
 import { SchemaObject } from "ajv";
-import { paginate } from "@/internals/helpers/paginate.js";
 import { isPlainObject, toCamelCase } from "remeda";
 
 export interface MCPToolInput {
@@ -122,13 +121,22 @@ export class MCPTool extends Tool<MCPToolOutput> {
   }
 
   public static async fromClient(client: MCPClient): Promise<MCPTool[]> {
-    const tools = await paginate({
-      size: Infinity,
-      handler: async ({ cursor }: { cursor?: string }) => {
-        const { tools, nextCursor } = await client.listTools({ cursor });
-        return { data: tools, nextCursor } as const;
-      },
-    });
+    const tools: ListToolsResult["tools"] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | undefined;
+    while (true) {
+      const page = await client.listTools(cursor === undefined ? undefined : { cursor });
+      tools.push(...page.tools);
+      const nextCursor = page.nextCursor;
+      if (nextCursor === undefined) {
+        break;
+      }
+      if (seenCursors.has(nextCursor)) {
+        break;
+      }
+      seenCursors.add(nextCursor);
+      cursor = nextCursor;
+    }
     return tools.map((tool) => new MCPTool({ client, tool }));
   }
 }
