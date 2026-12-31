@@ -45,6 +45,7 @@ try:
         import mcp.server.mcpserver.prompts as mcp_prompts  # pyrefly: ignore [missing-import]
         import mcp.server.mcpserver.resources as mcp_resources  # pyrefly: ignore [missing-import]
         import mcp.server.mcpserver.server as mcp_server  # pyrefly: ignore [missing-import]
+        from mcp.server.mcpserver.context import Context as MCPContext  # pyrefly: ignore [missing-import]
         from mcp.server.mcpserver.prompts.base import Prompt as MCPPrompt  # pyrefly: ignore [missing-import]
         from mcp.server.mcpserver.prompts.base import PromptArgument  # pyrefly: ignore [missing-import]
         from mcp.server.mcpserver.server import MCPServer as MCPNativeServer  # pyrefly: ignore [missing-import]
@@ -55,6 +56,7 @@ try:
         import mcp.server.fastmcp.server as mcp_server  # pyrefly: ignore [missing-import]
         from mcp.server.fastmcp.prompts.base import Prompt as MCPPrompt  # pyrefly: ignore [missing-import]
         from mcp.server.fastmcp.prompts.base import PromptArgument  # pyrefly: ignore [missing-import]
+        from mcp.server.fastmcp.server import Context as MCPContext  # pyrefly: ignore [missing-import]
         from mcp.server.fastmcp.server import FastMCP as MCPNativeServer  # pyrefly: ignore [missing-import]
         from mcp.server.fastmcp.tools.base import Tool as MCPNativeTool  # pyrefly: ignore [missing-import]
 except ModuleNotFoundError as e:
@@ -62,6 +64,7 @@ except ModuleNotFoundError as e:
         "Optional module [mcp] not found.\nRun 'pip install \"beeai-framework[mcp]\"' to install."
     ) from e
 
+from beeai_framework.adapters.mcp.serve._io import MCPIOContext
 from beeai_framework.serve.server import Server
 from beeai_framework.utils import ModelLike
 from beeai_framework.utils.models import to_model
@@ -235,10 +238,12 @@ class MCPServer(
 def _tool_factory(
     tool: AnyTool,
 ) -> MCPNativeTool:
-    async def run(**kwargs: Any) -> MCPCallToolResult:
+    # `mcp_request_context` is injected by the server, it is not an input of the tool
+    async def run(mcp_request_context: MCPContext | None = None, **kwargs: Any) -> MCPCallToolResult:
         cloned_tool = await tool.clone()
         try:
-            output: ToolOutput = await cloned_tool.run(kwargs)
+            with MCPIOContext(mcp_request_context):
+                output: ToolOutput = await cloned_tool.run(kwargs)
         except Exception as e:
             error_context = getattr(e, "context", None) or {}
             meta = {"error_context": error_context} if error_context else None
@@ -308,10 +313,14 @@ def _runnable_factory(
         role: Role | str
         content: str
 
-    async def run(input: str) -> Msg:
+    # `mcp_request_context` is injected by the server, it is not an input of the tool
+    async def run(input: str, mcp_request_context: MCPContext | None = None) -> Msg:
         cloned_runnable = await runnable.clone() if isinstance(runnable, Cloneable) else runnable
-        # pyrefly: ignore [missing-attribute]
-        result: RunnableOutput = await cloned_runnable.run([UserMessage(input)], **agent_execution_options(execution))
+        with MCPIOContext(mcp_request_context):
+            # pyrefly: ignore [missing-attribute]
+            result: RunnableOutput = await cloned_runnable.run(
+                [UserMessage(input)], **agent_execution_options(execution)
+            )
         return Msg(role=result.last_message.role, content=result.last_message.text)
 
     name = runnable.meta.name if isinstance(runnable, BaseAgent) else runnable.__class__.__name__
