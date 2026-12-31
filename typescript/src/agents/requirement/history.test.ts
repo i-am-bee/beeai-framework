@@ -169,3 +169,14 @@ it("does not re-add an assistant message that was already in memory", async () =
     model.destroy();
   }
 });
+
+it("accepts a prompt that contains '[object ...]'", async () => {
+  const model = new ScriptedModel([
+    [new AssistantMessage(call("final_answer", "answer", { response: "done" }))],
+  ]);
+  const agent = new RequirementAgent({ llm: model, tools: [] });
+  const prompt = "Summarize the [object storage](https://example.com/storage) docs";
+  const response = await agent.run({ prompt });
+  expect(response.result.text).toBe("done");
+  expect(model.requests[0].messages.at(-1)?.text).toContain(prompt);
+});
