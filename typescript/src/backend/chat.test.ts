@@ -194,6 +194,24 @@ describe("ChatModelOutput usage merging", () => {
   });
 });
 
+describe("ChatModelOutput tool call merging", () => {
+  // used to push to the message it was iterating over and never finish
+  it.each(["call_1", ""])("joins chunks of one message, next id is '%s'", (nextId) => {
+    const call = (toolCallId: string, toolName: string, input: string) =>
+      ({ type: "tool-call", toolCallId, toolName, input }) as const;
+
+    const result = new ChatModelOutput([
+      new AssistantMessage("Let me check."),
+      new AssistantMessage([call("call_1", "weather", '{"city":'), call(nextId, "", '"Prague"}')]),
+    ]);
+
+    expect(result.getTextContent()).toBe("Let me check.");
+    expect(result.getToolCalls()).toMatchObject([
+      { toolCallId: "call_1", toolName: "weather", input: '{"city":"Prague"}' },
+    ]);
+  });
+});
+
 describe("ChatModel createStructure retries", () => {
   it.each([
     [undefined, 2],

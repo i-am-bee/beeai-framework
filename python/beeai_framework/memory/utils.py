@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from typing import Any
 
-from beeai_framework.backend import AnyMessage, AssistantMessage, ToolMessage
+from beeai_framework.backend import AnyMessage, AssistantMessage, MessageToolCallContent, ToolMessage
 from beeai_framework.memory import BaseMemory
 from beeai_framework.utils.lists import find_index
 
@@ -63,6 +63,31 @@ def extract_last_tool_exchange(memory: BaseMemory) -> list[AnyMessage]:
             if isinstance(msg, ToolMessage) and any(result.tool_call_id in tool_call_ids for result in msg.content)
         ),
     ]
+
+
+def omit_unanswered_tool_calls(messages: list[AnyMessage]) -> list[AnyMessage]:
+    """Returns the messages without the tool calls that have no result yet.
+
+    A tool that reads the conversation runs before its own call has a result, and the calls next to it may be
+    unfinished too. Chat APIs (OpenAI, Anthropic) reject a tool call without its result.
+    """
+
+    answered = {
+        result.tool_call_id for msg in messages if isinstance(msg, ToolMessage) for result in msg.get_tool_results()
+    }
+    kept: list[AnyMessage] = []
+    for msg in messages:
+        if isinstance(msg, AssistantMessage) and any(call.id not in answered for call in msg.get_tool_calls()):
+            if not any(call.id in answered for call in msg.get_tool_calls()):
+                continue
+            msg = msg.clone()
+            msg.content = [
+                content
+                for content in msg.content
+                if not isinstance(content, MessageToolCallContent) or content.id in answered
+            ]
+        kept.append(msg)
+    return kept
 
 
 async def delete_messages_by_meta_key(memory: BaseMemory, *, key: str, value: Any | None = None) -> None:

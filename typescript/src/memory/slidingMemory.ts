@@ -54,6 +54,11 @@ export class SlidingMemory extends BaseMemory {
 
   constructor(config: SlidingWindowMemoryInput) {
     super();
+    if (!(config.size >= 1)) {
+      // A window that cannot hold a message overflows on every add() and blames the removal selector,
+      // while a NaN size skips trimming altogether. Fail on the configuration instead.
+      throw new TypeError('"size" must be a positive integer.');
+    }
     this.config = {
       ...config,
       handlers: {

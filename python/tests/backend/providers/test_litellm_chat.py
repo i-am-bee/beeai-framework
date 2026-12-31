@@ -925,7 +925,7 @@ class TestClaudeOnCloudProvidersImplicitTemperature:
 
 
 class TestAnthropicForcedToolChoice:
-    """Claude 5.5-era models answer a forced `tool_choice` with a 400, so it must never reach LiteLLM."""
+    """Claude 5.5-era and newer models answer a forced `tool_choice` with a 400, so it must never reach LiteLLM."""
 
     AFFECTED: ClassVar[list[str]] = [
         "claude-opus-5-5",
@@ -933,6 +933,10 @@ class TestAnthropicForcedToolChoice:
         "claude-fable-5-1",
         "claude-mythos-5-1",
         "claude-opus-5-5-20261101",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "claude-fable-5-2",
+        "claude-mythos-5-2",
     ]
 
     @staticmethod
@@ -986,7 +990,9 @@ class TestAnthropicForcedToolChoice:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("model_id", ["claude-opus-5", "claude-sonnet-5"])
+    @pytest.mark.parametrize(
+        "model_id", ["claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-fable-5-20261101"]
+    )
     async def test_unaffected_models_still_force_the_tool(self, model_id: str) -> None:
         captured = await self._captured_request(
             AnthropicChatModel(model_id, api_key="test"), tools=[self._tool()], tool_choice="required"
@@ -1080,7 +1086,16 @@ class TestAnthropicRequestBody:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("model_id", ["claude-sonnet-5-5", "anthropic/claude-opus-5-5-20261101"])
+    @pytest.mark.parametrize(
+        "model_id",
+        [
+            "claude-sonnet-5-5",
+            "anthropic/claude-opus-5-5-20261101",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-fable-5-2",
+        ],
+    )
     async def test_required_with_several_tools_reaches_the_api_as_output_config(self, model_id: str) -> None:
         body = await self._sent_body(model_id, tools=self._tools(), tool_choice="required")
 
@@ -1153,7 +1168,7 @@ class TestAnthropicRequestBody:
 
 
 class TestClaudeOnCloudProvidersForcedToolChoice:
-    """Claude 5.5-era models on Bedrock and Vertex reject a forced `tool_choice` like they do on the Anthropic API."""
+    """Claude 5.5-era and newer models on Bedrock and Vertex reject a forced `tool_choice` like on the Anthropic API."""
 
     AFFECTED: ClassVar[list[tuple[str, str]]] = [
         ("bedrock", "us.anthropic.claude-opus-5-5-v1:0"),
@@ -1162,6 +1177,12 @@ class TestClaudeOnCloudProvidersForcedToolChoice:
         ("vertex", "claude-opus-5-5@20261101"),
         ("vertex", "claude-sonnet-5-5"),
         ("vertex", "claude-mythos-5-1@20261101"),
+        ("bedrock", "global.anthropic.claude-opus-5-6"),
+        ("bedrock", "us.anthropic.claude-sonnet-5-6"),
+        ("bedrock", "global.anthropic.claude-fable-5-2"),
+        ("vertex", "claude-opus-5-6"),
+        ("vertex", "claude-sonnet-5-6"),
+        ("vertex", "claude-mythos-5-2"),
     ]
 
     @staticmethod
@@ -1229,6 +1250,7 @@ class TestClaudeOnCloudProvidersForcedToolChoice:
             ("bedrock", "us.anthropic.claude-sonnet-5-v1:0"),
             ("bedrock", "anthropic.claude-sonnet-4-5-v1:0"),
             ("vertex", "claude-opus-5@20261101"),
+            ("vertex", "claude-fable-5@20261101"),
         ],
     )
     async def test_unaffected_models_still_force_the_tool(self, kind: str, model_id: str) -> None:
@@ -1327,3 +1349,65 @@ class TestStreamIsClosed:
             await DummyLiteLLMChatModel().run([UserMessage("hi")], stream=True)
 
         assert stream.closed
+
+
+@tool
+def list_files() -> str:
+    """List the files in the workspace."""
+    return "a.txt"
+
+
+class TestToolCallWithoutArguments:
+    """OpenAI-compatible servers can send `arguments: ""` for a tool that takes no parameters."""
+
+    @staticmethod
+    async def _call(monkeypatch: pytest.MonkeyPatch, *, finish_reason: str, **options: Any) -> list[tuple[str, str]]:
+        tool_call = {
+            "index": 0,
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "list_files", "arguments": ""},
+        }
+
+        async def fake_acompletion(**kwargs: Any) -> LiteLLMModelResponse | AsyncGenerator[ModelResponseStream]:
+            if not kwargs["stream"]:
+                message = Message(content=None, role="assistant", tool_calls=[tool_call])
+                return LiteLLMModelResponse(
+                    id="chatcmpl-1",
+                    model="test-model",
+                    choices=[Choices(finish_reason=finish_reason, index=0, message=message)],
+                )
+
+            async def chunks() -> AsyncGenerator[ModelResponseStream]:
+                for delta, reason in ((Delta(tool_calls=[tool_call]), None), (Delta(), finish_reason)):
+                    choice = StreamingChoices(finish_reason=reason, index=0, delta=delta)
+                    yield ModelResponseStream(id="chatcmpl-1", model="test-model", choices=[choice])
+
+            return chunks()
+
+        monkeypatch.setattr("beeai_framework.adapters.litellm.chat.acompletion", fake_acompletion)
+        response = await DummyLiteLLMChatModel().run([UserMessage("What is here?")], tools=[list_files], **options)
+        return [(call.tool_name, call.args) for call in response.get_tool_calls()]
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "options",
+        [{"stream": False}, {"stream": True}, {"stream": True, "stream_partial_tool_calls": True}],
+    )
+    async def test_empty_arguments_become_an_empty_object(
+        self, monkeypatch: pytest.MonkeyPatch, options: dict[str, Any]
+    ) -> None:
+        assert await self._call(monkeypatch, finish_reason="tool_calls", **options) == [("list_files", "{}")]
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "options",
+        [{"stream": False}, {"stream": True}, {"stream": True, "stream_partial_tool_calls": True}],
+    )
+    async def test_cut_off_arguments_are_not_filled_in(
+        self, monkeypatch: pytest.MonkeyPatch, options: dict[str, Any]
+    ) -> None:
+        with pytest.raises(ChatModelError):
+            await self._call(monkeypatch, finish_reason="length", **options)

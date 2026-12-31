@@ -120,9 +120,13 @@ class Workflow(Generic[T, K]):
         options = to_model_optional(WorkflowRunOptions[Any], options)
 
         async def handler(context: RunContext) -> WorkflowRun[T, K]:
-            run = WorkflowRun[T, Any](state=to_model(self._schema, state))
+            # Middleware may have replaced the state or the options.
+            run_state = context.run_params.get("state", state)
+            run_options = to_model_optional(WorkflowRunOptions[Any], context.run_params.get("options", options))
+
+            run = WorkflowRun[T, Any](state=to_model(self._schema, run_state))
             # handlers = WorkflowRunContext(steps=run.steps, signal=context.signal, abort=lambda r: context.abort(r))
-            start = options.start if options is not None else None
+            start = run_options.start if run_options is not None else None
             if start is None:
                 start = self.start_step
             if start is None:

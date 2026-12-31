@@ -64,7 +64,15 @@ class SlidingMemory(BaseMemory):
 
         Args:
             config: Configuration including window size and optional handlers
+
+        Raises:
+            ValueError: If the window size is not a positive integer
         """
+        if config.size < 1:
+            # A non-positive window can never hold a message, and the default removal selector
+            # would crash with an IndexError on the first add. Fail on the configuration instead.
+            raise ValueError('"size" must be a positive integer.')
+
         self._messages: list[AnyMessage] = []
         self._config = config
 

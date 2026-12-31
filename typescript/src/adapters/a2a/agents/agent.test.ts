@@ -312,6 +312,33 @@ describe("A2AAgent", () => {
     }
   });
 
+  it.each([
+    [TaskState.TASK_STATE_FAILED, "out of quota", "Remote agent task failed: out of quota"],
+    [TaskState.TASK_STATE_REJECTED, "not allowed", "Remote agent task rejected: not allowed"],
+    [TaskState.TASK_STATE_CANCELED, undefined, "Remote agent task canceled."],
+  ])("throws when the task did not complete (state %s)", async (state, text, expected) => {
+    const states = [state, TaskState.TASK_STATE_COMPLETED];
+    const server = await serveExecutor(async (context, bus) => {
+      bus.publish(AgentEvent.task(createTask(context)));
+      publishArtifact(bus, context, "sunny", false);
+      publishStatus(bus, context, states.shift()!, text);
+      bus.finished();
+    });
+    try {
+      const agent = new A2AAgent({
+        agentCard: server.agentCard,
+        memory: new UnconstrainedMemory(),
+      });
+      await expect(agent.run({ input: "weather?" })).rejects.toThrow(expected);
+      expect(agent.memory.isEmpty()).toBe(true);
+
+      // the failed task is over, so the next run starts a new one
+      expect((await runCollecting(agent, "weather?")).output.result.text).toBe("sunny");
+    } finally {
+      await server.close();
+    }
+  });
+
   it("drops a pending task when the run switches to another context", async () => {
     const received: { taskId?: string; contextId?: string }[] = [];
     const server = await serveExecutor(async (context, bus) => {

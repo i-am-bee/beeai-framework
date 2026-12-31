@@ -10,7 +10,7 @@ from openai.lib._pydantic import _ensure_strict_json_schema
 from pydantic import BaseModel
 
 from beeai_framework.backend import ChatModelError, MessageToolCallContent
-from beeai_framework.backend.types import ChatModelUsage
+from beeai_framework.backend.types import ChatModelOutput, ChatModelUsage
 from beeai_framework.backend.utils import parse_broken_json
 from beeai_framework.utils.dicts import traverse
 from beeai_framework.utils.models import is_pydantic_model
@@ -119,6 +119,20 @@ def fix_double_escaped_tool_calls(items: list[MessageToolCallContent]) -> None:
                 item.args = json.dumps(parsed, ensure_ascii=False)
         except json.JSONDecodeError:
             pass
+
+
+def fix_empty_tool_calls(output: ChatModelOutput) -> None:
+    """Set the arguments of tool calls without any to an empty object.
+
+    OpenAI-compatible servers can send `""` for a tool that takes no parameters. A reply that reached the output token
+    limit is left alone, because its arguments may be missing only because the model could not write them.
+    """
+    if (output.finish_reason or "").lower() == "length":
+        return
+
+    for tool_call in output.get_tool_calls():
+        if not tool_call.args.strip():
+            tool_call.args = "{}"
 
 
 def parse_chat_model_usage(usage: Usage) -> ChatModelUsage:

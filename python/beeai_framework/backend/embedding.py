@@ -191,6 +191,10 @@ class EmbeddingModel(ABC):
         model_input = EmbeddingModelInput(values=values, signal=signal, max_retries=max_retries or 0)
 
         async def handler(context: RunContext) -> EmbeddingModelOutput:
+            nonlocal model_input
+            # Middleware may have changed the values or the options.
+            model_input = EmbeddingModelInput(**context.run_params)
+
             try:
                 await context.emitter.emit("start", EmbeddingModelStartEvent(input=model_input))
 

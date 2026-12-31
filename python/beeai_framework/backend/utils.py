@@ -78,12 +78,28 @@ def parse_module(name: str) -> ProviderModuleDef:
     )
 
 
+def _import_provider_module(module_path: str, provider_name: str, module_type: str) -> Any:
+    """Import a provider backend module.
+
+    A missing provider module (the provider does not implement the requested backend) is
+    translated into a clear ``BackendError``. Leaking the raw ``ModuleNotFoundError`` is
+    misleading because its message suggests that installing a package would fix the problem.
+    Import errors raised by the module's own dependencies are propagated unchanged.
+    """
+    try:
+        return import_module(module_path)
+    except ModuleNotFoundError as exc:
+        if exc.name and (exc.name == module_path or module_path.startswith(f"{exc.name}.")):
+            raise BackendError(f"Provider '{provider_name}' does not provide a '{module_type}' module.") from exc
+        raise
+
+
 def load_model(name: ProviderName | str, model_type: ModelTypes = "chat") -> type[T]:
     parsed = parse_model(name)
     provider_def = parsed.provider_def
 
     module_path = f"beeai_framework.adapters.{provider_def.module}.backend.{model_type}"
-    module = import_module(module_path)
+    module = _import_provider_module(module_path, provider_def.name, model_type)
 
     class_name = f"{provider_def.name}{model_type.capitalize()}Model"
     return getattr(module, class_name)  # type: ignore
@@ -98,7 +114,7 @@ def load_module(name: ProviderName | str, module_type: ModuleTypes = "vector_sto
     provider_def = parsed.provider_def
 
     module_path = f"beeai_framework.adapters.{provider_def.module}.backend.{module_type.lower()}"
-    module = import_module(module_path)
+    module = _import_provider_module(module_path, provider_def.name, module_type)
 
     class_name = f"{provider_def.name}{get_class_suffix(module_type)}"
     return getattr(module, class_name)  # type: ignore

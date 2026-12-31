@@ -29,6 +29,7 @@ from typing_extensions import Unpack
 
 from beeai_framework.adapters.litellm.utils import (
     fix_double_escaped_tool_calls,
+    fix_empty_tool_calls,
     litellm_debug,
     parse_chat_model_usage,
     process_structured_output,
@@ -68,7 +69,8 @@ _DEFAULT_TIMEOUT_FALLBACK = 600.0
 
 # Claude models that answer a forced `tool_choice` (`any` / `tool`) with an HTTP 400. Matched anywhere in the id, so
 # dated snapshots and the Bedrock / Vertex spellings are covered while `claude-opus-5` / `claude-sonnet-5` are not.
-_CLAUDE_WITHOUT_FORCED_TOOL_CHOICE = re.compile(r"claude-(?:opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)")
+# The lookahead keeps the date of a snapshot such as `claude-fable-5-20261101` from being read as a minor version.
+_CLAUDE_WITHOUT_FORCED_TOOL_CHOICE = re.compile(r"claude-(?:(?:opus|sonnet)-5-[56]|(?:fable|mythos)-5-[12])(?!\d)")
 
 # Claude models that answer any `temperature` other than 1 with a 400: Opus 4.7+, Sonnet 5+, Haiku 5+, Fable, Mythos.
 # Also matches Bedrock (`anthropic.claude-sonnet-5-v1:0`) and Vertex AI (`claude-opus-5-5@...`) model IDs.
@@ -203,6 +205,7 @@ class LiteLLMChatModel(ChatModel, ABC):
         raw = await acompletion(**litellm_input)
         response_output = self._transform_output(raw)
         if not response_output.is_valid():
+            fix_empty_tool_calls(response_output)
             fix_double_escaped_tool_calls(response_output.get_tool_calls())
 
         if not response_output.is_valid():
@@ -254,6 +257,7 @@ class LiteLLMChatModel(ChatModel, ABC):
             raise ChatModelError("Stream response is empty.")
 
         if last_chunk:
+            fix_empty_tool_calls(last_chunk)
             fix_double_escaped_tool_calls(last_chunk.get_tool_calls())
             if last_chunk.is_valid():
                 text += last_chunk.get_text_content()
@@ -458,10 +462,15 @@ class LiteLLMChatModel(ChatModel, ABC):
             if (
                 (thinking_blocks := getattr(update, "thinking_blocks", None))
                 and isinstance(thinking_blocks, list)
-                # Streaming deltas carry partial blocks without signatures - filter those out
-                and (signed_thinking_blocks := [b for b in thinking_blocks if b.get("signature")])
+                # Streaming deltas carry partial blocks without signatures - filter those out.
+                # A `redacted_thinking` block has no signature (its `data` is the encrypted thinking) and must be kept.
+                and (
+                    complete_thinking_blocks := [
+                        b for b in thinking_blocks if b.get("signature") or b.get("type") == "redacted_thinking"
+                    ]
+                )
             ):
-                meta = {"thinking_blocks": signed_thinking_blocks}
+                meta = {"thinking_blocks": complete_thinking_blocks}
 
             parts: list[AssistantMessageContent] = []
             if reasoning_content:

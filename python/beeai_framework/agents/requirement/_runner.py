@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 
 from beeai_framework.agents import AgentError, AgentExecutionConfig
-from beeai_framework.agents._utils import run_tools, text_to_final_answer_input
+from beeai_framework.agents._utils import FINAL_ANSWER_REFUSED, run_tools, text_to_final_answer_input
 from beeai_framework.agents.requirement.events import (
     RequirementAgentFinalAnswerEvent,
     RequirementAgentStartEvent,
@@ -13,6 +13,7 @@ from beeai_framework.agents.requirement.events import (
 )
 from beeai_framework.agents.requirement.prompts import RequirementAgentToolErrorPromptInput
 from beeai_framework.agents.requirement.requirements import Requirement, Rule
+from beeai_framework.agents.requirement.requirements._utils import ToolCallDeniedOutput
 from beeai_framework.agents.requirement.types import (
     RequirementAgentRequest,
     RequirementAgentRunState,
@@ -121,6 +122,11 @@ class RequirementAgentRunner:
 
             return response
         except ChatModelToolCallError as e:
+            # Text becomes the final answer once the agent may stop, and a rejected tool call is not an answer.
+            # Before that, the agent only asks the model again, so the run can still recover.
+            if request.can_stop and e.response is not None and e.response.get_tool_calls():
+                raise e
+
             generated_content = e.generated_content or (e.response.get_text_content() if e.response else "")
             if not generated_content:
                 raise e
@@ -250,21 +256,39 @@ class RequirementAgentRunner:
         Requirements such as ``max_invocations`` count finished steps, so calls that ran together would
         all pass a limit meant for one of them. A later call may only use a tool that is still allowed
         after the earlier calls and was allowed for this step.
+
+        The model wrote a final answer in the same message before it saw what the other calls did. The answer
+        goes last, and it is refused if one of them failed or was denied, since it may report that call as done.
         """
         if len(tool_calls) <= 1:
             return await self._invoke_tool_calls(request.allowed_tools, tool_calls)
 
-        tool_results: list[ToolMessage] = []
+        def is_final_answer(tool_call: MessageToolCallContent) -> bool:
+            return tool_call.tool_name == request.final_answer.name
+
+        tool_results: dict[int, list[ToolMessage]] = {}
         allowed_tools = request.allowed_tools
-        for index, tool_call in enumerate(tool_calls):
-            if index > 0:
+        first_step = len(self._state.steps)
+        for index in sorted(range(len(tool_calls)), key=lambda i: is_final_answer(tool_calls[i])):
+            tool_call = tool_calls[index]
+            if is_final_answer(tool_call) and any(
+                step.error is not None or isinstance(step.output, ToolCallDeniedOutput)
+                for step in self._state.steps[first_step:]
+            ):
+                refused = MessageToolResultContent(
+                    tool_name=tool_call.tool_name, tool_call_id=tool_call.id, result=FINAL_ANSWER_REFUSED
+                )
+                tool_results[index] = [ToolMessage(refused)]
+                continue
+
+            if tool_results:
                 # A tool forced by the calls so far (e.g. `force_after`) applies to the next step, not here.
                 still_allowed = (
                     await self._reasoner.create_request(self._state, force_tool_call=False, apply_forced=False)
                 ).allowed_tools
                 allowed_tools = [tool for tool in request.allowed_tools if tool in still_allowed]
-            tool_results.extend(await self._invoke_tool_calls(allowed_tools, [tool_call]))
-        return tool_results
+            tool_results[index] = await self._invoke_tool_calls(allowed_tools, [tool_call])
+        return [result for index in sorted(tool_results) for result in tool_results[index]]
 
     async def add_messages(self, messages: list[AnyMessage]) -> None:
         await self._state.memory.add_many(messages)

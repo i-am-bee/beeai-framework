@@ -5,6 +5,7 @@
 
 import { randomUUID } from "node:crypto";
 import { AgentError } from "@/agents/base.js";
+import { FINAL_ANSWER_REFUSED } from "@/agents/utils.js";
 import { ChatModel, ChatModelInput, ChatModelOutput } from "@/backend/chat.js";
 import { AssistantMessage, Message, ToolMessage } from "@/backend/message.js";
 import { ToolCallPart } from "ai";
@@ -24,7 +25,7 @@ import { FinalAnswerTool, runTool } from "./utils/tool.js";
 import { ToolCallChecker } from "./utils/toolCallChecker.js";
 import { z } from "zod";
 import { parseBrokenJson } from "@/internals/helpers/schema.js";
-import { isEmpty, isPlainObject } from "remeda";
+import { isEmpty, isPlainObject, partition } from "remeda";
 import { RequirementAgent } from "@/agents/requirement/agent.js";
 import { mergeTokenUsage } from "@/adapters/vercel/backend/utils.js";
 import { StreamToolCallMiddleware } from "@/middleware/streamToolCall.js";
@@ -101,7 +102,8 @@ export class RequirementAgentRunner {
         .catch((err) => {
           if (err instanceof ChatModelToolCallError && request.canStop) {
             const { generatedContent, response: errorResponse } = err.data;
-            if (generatedContent) {
+            // A rejected tool call is not an answer, only a text reply that never became a call is.
+            if (generatedContent && !errorResponse?.getToolCalls().length) {
               return new ChatModelOutput(
                 [new AssistantMessage(generatedContent)],
                 errorResponse?.usage,
@@ -232,20 +234,50 @@ export class RequirementAgentRunner {
    * Requirements such as `maxInvocations` count finished steps, so calls that ran together would all
    * pass a limit meant for one of them. A later call may only use a tool that is still allowed after
    * the earlier calls and was allowed for this step.
+   *
+   * The model wrote a final answer in the same message before it saw what the other calls did. The
+   * answer goes last, and it is refused if one of them failed, since it may report that call as done.
    */
   protected async invokeToolCallsInOrder(
     request: RequirementAgentRequest,
     toolCalls: ToolCallPart[],
   ): Promise<ToolMessage[]> {
-    // Without requirements the allowed tools cannot change between the calls, so they can run together.
-    if (toolCalls.length <= 1 || this.requirements.length === 0) {
+    if (toolCalls.length <= 1) {
       return await this.invokeToolCalls(request.allowedTools, toolCalls);
     }
 
-    const toolResults: ToolMessage[] = [];
+    const isFinalAnswer = (toolCall: ToolCallPart) =>
+      toolCall.toolName === request.finalAnswer.name;
+    const [finalAnswers, otherCalls] = partition(toolCalls, isFinalAnswer);
+    // Without requirements the allowed tools cannot change between the calls, so they can run together.
+    const batches =
+      this.requirements.length === 0
+        ? [otherCalls, ...finalAnswers.map((toolCall) => [toolCall])]
+        : [...otherCalls, ...finalAnswers].map((toolCall) => [toolCall]);
+
+    const toolResults = new Map<ToolCallPart, ToolMessage>();
+    const firstStep = this.state.steps.length;
     let allowedTools = request.allowedTools;
-    for (const [index, toolCall] of toolCalls.entries()) {
-      if (index > 0) {
+    for (const batch of batches.filter((batch) => batch.length > 0)) {
+      if (
+        batch.every(isFinalAnswer) &&
+        this.state.steps.slice(firstStep).some((step) => step.error)
+      ) {
+        batch.forEach((toolCall) =>
+          toolResults.set(
+            toolCall,
+            new ToolMessage({
+              type: "tool-result",
+              toolName: toolCall.toolName,
+              toolCallId: toolCall.toolCallId,
+              output: { type: "text", value: FINAL_ANSWER_REFUSED },
+            }),
+          ),
+        );
+        continue;
+      }
+
+      if (toolResults.size > 0 && this.requirements.length > 0) {
         // A tool forced by the calls so far (e.g. `forceAfter`) applies to the next step, not here.
         const { allowedTools: stillAllowed } = await this.reasoner.createRequest(
           this.state,
@@ -255,9 +287,10 @@ export class RequirementAgentRunner {
         );
         allowedTools = request.allowedTools.filter((tool) => stillAllowed.includes(tool));
       }
-      toolResults.push(...(await this.invokeToolCalls(allowedTools, [toolCall])));
+      const messages = await this.invokeToolCalls(allowedTools, batch);
+      batch.forEach((toolCall, index) => toolResults.set(toolCall, messages[index]));
     }
-    return toolResults;
+    return toolCalls.map((toolCall) => toolResults.get(toolCall)!);
   }
 
   destroy(): void {

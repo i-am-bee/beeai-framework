@@ -240,6 +240,8 @@ export abstract class Tool<
       this,
       { signal: options?.signal, params: [input, options] as const },
       async (run) => {
+        // Middleware may have replaced the input or the options.
+        [input, options] = run.runParams;
         const meta = { input, options };
         let errorPropagated = false;
 

@@ -118,6 +118,10 @@ class Tool(Generic[TInput, TRunOptions, TOutput], ABC):
 
     def run(self, input: TInput | dict[str, Any], options: TRunOptions | None = None) -> Run[TOutput]:
         async def handler(context: RunContext) -> TOutput:
+            nonlocal input, options
+            # Middleware may have replaced the input or the options.
+            input = context.run_params.get("input", input)
+            options = context.run_params.get("options", options)
             error_propagated = False
 
             try:

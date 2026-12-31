@@ -16,6 +16,11 @@ from beeai_framework.errors import FrameworkError
 from beeai_framework.tools import AnyTool, StringToolOutput, ToolError, ToolOutput
 from beeai_framework.utils.strings import find_first_pair, to_json
 
+FINAL_ANSWER_REFUSED = (
+    "The answer was not sent, because another tool call of the same message failed or was not permitted. "
+    "Check the results of the other calls, then answer again."
+)
+
 
 def text_to_final_answer_input(text: str, schema: type[BaseModel], *, wrap_text: bool) -> dict[str, Any] | None:
     """Turn a plain-text model reply into input for the final answer tool.

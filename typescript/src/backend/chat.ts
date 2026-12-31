@@ -165,6 +165,8 @@ export abstract class ChatModel extends Serializable {
       this,
       { params: [input] as const, signal: input?.abortSignal },
       async (run): Promise<ChatModelOutput> => {
+        // Middleware may have replaced the input.
+        [input] = run.runParams;
         if (!this.modelSupportsToolCalling) {
           input.tools = [];
         }
@@ -390,6 +392,8 @@ export abstract class ChatModel extends Serializable {
       this,
       { params: [input] as const, signal: input?.abortSignal },
       async (run) => {
+        // Middleware may have replaced the input.
+        [input] = run.runParams;
         return await this._createStructure<T>(input, run);
       },
     );
@@ -687,8 +691,12 @@ export class ChatModelOutput extends Serializable {
               }
             }
 
-            if (chunk.toolCallId && messagesByToolCallId.has(chunk.toolCallId)) {
-              messagesByToolCallId.get(chunk.toolCallId)!.content.push(chunk);
+            const target = messagesByToolCallId.get(chunk.toolCallId);
+            if (chunk.toolCallId && target === msg) {
+              // pushing to the content that is being iterated would never end
+              filteredChunks.push(chunk);
+            } else if (chunk.toolCallId && target) {
+              target.content.push(chunk);
             } else if (chunk.toolCallId) {
               messagesByToolCallId.set(chunk.toolCallId, msg);
               filteredChunks.push(chunk);
