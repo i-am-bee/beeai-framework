@@ -181,6 +181,60 @@ describe("MCPTool", () => {
     expect(error.message).toBe("add failed");
   });
 
+  it.each(["", "opaque+/=token"])(
+    "should discover tools through empty pages (cursor %j)",
+    async (cursor) => {
+      const listed: (string | undefined)[] = [];
+      server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+        const pageCursor = request.params?.cursor;
+        listed.push(pageCursor);
+        if (pageCursor === undefined) {
+          return {
+            tools: [{ name: "first", description: "first", inputSchema: { type: "object" } }],
+            nextCursor: cursor,
+          };
+        }
+        if (pageCursor === cursor) {
+          return { tools: [], nextCursor: "last-page" };
+        }
+        return {
+          tools: [{ name: "last", description: "last", inputSchema: { type: "object" } }],
+        };
+      });
+
+      const tools = await MCPTool.fromClient(client);
+
+      expect(tools.map((tool) => tool.name)).toEqual(["first", "last"]);
+      expect(listed).toEqual([undefined, cursor, "last-page"]);
+    },
+  );
+
+  it("should stop discovery when the server repeats a tools/list cursor", async () => {
+    let calls = 0;
+    server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+      calls += 1;
+      if (calls > 5) {
+        throw new Error("tools/list cursor loop");
+      }
+      const pageCursor = request.params?.cursor;
+      return {
+        tools: [
+          {
+            name: pageCursor === undefined ? "first" : "second",
+            description: "paged",
+            inputSchema: { type: "object" },
+          },
+        ],
+        nextCursor: "loop",
+      };
+    });
+
+    const tools = await MCPTool.fromClient(client);
+
+    expect(tools.map((tool) => tool.name)).toEqual(["first", "second"]);
+    expect(calls).toBe(2);
+  });
+
   afterEach(async () => {
     await client.close();
     await server.close();
