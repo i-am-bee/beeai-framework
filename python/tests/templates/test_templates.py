@@ -63,6 +63,19 @@ def test_render_dict_input_uses_defaults_for_missing_fields(template: PromptTemp
 
 
 @pytest.mark.unit
+def test_render_validates_keyword_arguments() -> None:
+    class Input(BaseModel):
+        name: str
+        greeting: str = "Hello"
+
+    template = PromptTemplate(schema=Input, template="{{greeting}} {{name}}")
+
+    assert template.render(name="Bob") == "Hello Bob"
+    with pytest.raises(ValidationError):
+        template.render(greeting="Hi")
+
+
+@pytest.mark.unit
 def test_render_function(template: PromptTemplate[Any]) -> None:
     class TestPromptInputSchema(BaseModel):
         task: str
@@ -106,7 +119,8 @@ def test_fork_does_not_mutate_original(template: PromptTemplate[Any]) -> None:
 
     assert forked.render(task="Test") == "Forked: Test2"
     assert template.render(task="Test", count=1) == "This is the task: Test1"
-    assert template.render(task="Test") == "This is the task: Test"
+    with pytest.raises(ValidationError):  # the original still has no default for the required count
+        template.render(task="Test")
 
 
 @pytest.mark.unit
