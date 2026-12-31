@@ -62,7 +62,7 @@ async def main() -> None:
                 # log data to the console
                 lambda data, event: reader.write(
                     "->Got response from the LLM",
-                    "  \n->".join([str(message.content[0].model_dump()) for message in data.value.messages]),
+                    "  \n->".join([str(message.content[0].model_dump()) for message in data.value.output]),
                 ),
                 EmitterOptions(match_nested=True),
             )
