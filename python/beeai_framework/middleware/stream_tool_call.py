@@ -42,7 +42,8 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
         self._target = target
         self._key = key
         self._output = ChatModelOutput(output=[])
-        self._buffer = ""
+        # One buffer per tool call (by its id), as a response can call the target tool more than once.
+        self._buffers: dict[str, str] = {}
         self._delta = ""
         self._match_nested = match_nested
         self._force_streaming = force_streaming
@@ -50,7 +51,7 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
 
     def _reset(self) -> None:
         self._output = ChatModelOutput(output=[])
-        self._buffer = ""
+        self._buffers = {}
         self._delta = ""
 
     def bind(self, ctx: "RunContext") -> None:
@@ -103,7 +104,7 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
     def emitter(self) -> Emitter:
         return Emitter.root().child(namespace=["middleware", "stream_tool_call"])
 
-    async def _process(self, tool_name: str, args: Any, *, is_complete: bool = True) -> None:
+    async def _process(self, tool_name: str, args: Any, *, is_complete: bool = True, tool_call_id: str = "") -> None:
         if tool_name != self._target.name:
             return
 
@@ -124,8 +125,8 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
                 # Unlike text, a partial number, list or object is not a prefix of the final one,
                 # so its deltas would not add up. Wait for the whole value.
                 return
-            self._delta = output[len(self._buffer) :]
-            self._buffer = output
+            self._delta = output[len(self._buffers.get(tool_call_id, "")) :]
+            self._buffers[tool_call_id] = output
             if not self._delta:
                 return
         else:
@@ -152,7 +153,12 @@ class StreamToolCallMiddleware(RunMiddlewareProtocol):
         tool_calls = self._output.get_tool_calls()
         if tool_calls:
             for tool_call in tool_calls:
-                await self._process(tool_call.tool_name, tool_call.args, is_complete=_is_complete_json(tool_call.args))
+                await self._process(
+                    tool_call.tool_name,
+                    tool_call.args,
+                    is_complete=_is_complete_json(tool_call.args),
+                    tool_call_id=tool_call.id,
+                )
         else:
             text = self._output.get_text_content()
             tool_call = parse_broken_json(text, fallback={}, stream_stable=True)

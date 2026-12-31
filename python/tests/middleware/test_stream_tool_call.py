@@ -59,10 +59,10 @@ class FakeSearchTool(Tool[SearchInput, ToolRunOptions, StringToolOutput]):
 
 
 class TestStreamToolCallMiddlewareInit:
-    def test_initial_buffer_is_empty(self) -> None:
+    def test_initial_buffers_are_empty(self) -> None:
         tool = FakeSearchTool()
         m = StreamToolCallMiddleware(tool, key="query")
-        assert m._buffer == ""
+        assert m._buffers == {}
         assert m._delta == ""
 
     def test_cleanups_list_starts_empty(self) -> None:
@@ -469,3 +469,41 @@ async def test_non_text_value_is_emitted_once_as_json(value: str, as_text: bool)
         middleware.destroy()
 
     assert [(event.delta, event.output) for event in events] == [(value, value)]
+
+
+# ---------------------------------------------------------------------------
+# Several calls of the target tool in one response
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "streamed"])
+async def test_parallel_calls_of_the_target_tool_do_not_share_state(stream: bool) -> None:
+    tool = FakeSearchTool()
+    queries = ["find flights to Prague", "book a hotel"]
+
+    def call(call_id: str, args: str) -> MessageToolCallContent:
+        return MessageToolCallContent(id=call_id, tool_name=tool.name, args=args)
+
+    calls = [(f"c{index}", json.dumps({"query": query})) for index, query in enumerate(queries)]
+    model = _SequentialToolModel(
+        responses=[ChatModelOutput(output=[AssistantMessage([call(call_id, args) for call_id, args in calls])])],
+        stream_chunks=[
+            [
+                ChatModelOutput(output=[AssistantMessage(call(call_id, args[i : i + 4]))])
+                for call_id, args in calls
+                for i in range(0, len(args), 4)
+            ]
+        ],
+    )
+    middleware = StreamToolCallMiddleware(tool, key="query")
+    events: list[StreamToolCallMiddlewareUpdateEvent] = []
+    middleware.emitter.on("update", lambda data, _: events.append(data))
+    try:
+        await model.run([UserMessage("hi")], stream=stream).middleware(middleware)
+    finally:
+        middleware.destroy()
+
+    assert "".join(event.delta for event in events) == "".join(queries)
+    assert [event.output for event in events if event.output in queries] == queries
