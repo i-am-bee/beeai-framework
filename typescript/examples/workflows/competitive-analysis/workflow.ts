@@ -8,7 +8,7 @@ import {
   reflectionSchema,
 } from "./prompts.js";
 import { State, StateSchema } from "./state.js";
-import { deduplicateAndFormatSources, formatSources, getChatLLM, tavilySearch } from "./utils.js";
+import { deduplicateAndFormatSources, formatSources, getChatLLM, webSearch } from "./utils.js";
 import { isEmpty, mapValues } from "remeda";
 import { AssistantMessage, SystemMessage } from "beeai-framework/backend/message";
 
@@ -65,7 +65,7 @@ async function selectCompetitor(state: State) {
 }
 
 async function webResearch(state: State) {
-  const searchResults = await tavilySearch(state.searchQuery);
+  const searchResults = await webSearch(state.searchQuery);
   const searchResultsString = deduplicateAndFormatSources(searchResults, 1000, true);
 
   state.sourcesGathered.push(formatSources(searchResults));

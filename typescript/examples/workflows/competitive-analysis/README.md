@@ -8,7 +8,7 @@ This workflow helps streamline competitive research by:
 
 1. Identifying Competitors: Automatically generates a list of competitors in a given industry or from a custom list you provide.
 2. Selecting Competitors for Analysis: Chooses which competitor to analyze next from the list.
-3. Conducting Web Research: Uses the Tavily API to gather relevant data about each competitor.
+3. Conducting Web Research: Uses [Keenable](https://docs.keenable.ai/api-reference/search) or the Tavily API to gather relevant data about each competitor.
 4. Categorizing Findings: Analyzes the data and categorizes the key insights.
 5. Generating a Final Report: Compiles all findings into a markdown-based summary.
 6. Reflection: Reflects on the final report and reruns workflow up to 3 times to make improvements.
@@ -44,11 +44,17 @@ Please follow these instructions common for all examples [Usage](../../README.md
 
 2. Set Up Environment Variables
 
-Provide TAVILY API key (Get your API key from https://tavily.com)
+Provide a Keenable API key (get one from https://app.keenable.ai/signup) or a Tavily API key (get one from https://tavily.com).
+Keenable is used when `KEENABLE_API_KEY` is set. If only `TAVILY_API_KEY` is set, the workflow uses Tavily as before.
+Set `WEB_SEARCH_PROVIDER=tavily` or `WEB_SEARCH_PROVIDER=keenable` to pin a provider.
+Both keys are not required.
+
 
 ```dotenv
-## Third-party services
-TAVILY_API_KEY=your-api-key-here
+## Third-party services: set one of these keys
+KEENABLE_API_KEY=your-keenable-api-key-here
+# TAVILY_API_KEY=your-api-key-here
+# WEB_SEARCH_PROVIDER=tavily
 ```
 
 4. Run the Workflow with a direct JSON input

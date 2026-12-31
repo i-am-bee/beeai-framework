@@ -1,5 +1,6 @@
 import { getEnv } from "beeai-framework/internals/env";
 import "dotenv/config";
+import type { SearchResult } from "./search.js";
 import { State } from "./state.js";
 import { Steps } from "./workflow.js";
 import { OllamaChatModel } from "beeai-framework/adapters/ollama/backend/chat";
@@ -8,35 +9,8 @@ export function getChatLLM() {
   return new OllamaChatModel(getEnv("OLLAMA_CHAT_MODEL") || "deepseek-r1:8b");
 }
 
-export interface SearchResult {
-  url: string;
-  title: string;
-  content: string;
-  raw_content?: string | null;
-}
-
-export async function tavilySearch(query: string, maxResults = 3): Promise<SearchResult[]> {
-  const apiKey = getEnv("TAVILY_API_KEY");
-  if (!apiKey) {
-    throw new Error("TAVILY_API_KEY not found in environment");
-  }
-
-  const response = await fetch("https://api.tavily.com/search", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({ query, max_results: maxResults }),
-  });
-  if (!response.ok) {
-    throw new Error(
-      `Tavily search failed with status ${response.status}: ${await response.text()}`,
-    );
-  }
-  const parsed: { results: SearchResult[] } = await response.json();
-  return parsed.results;
-}
+export { tavilySearch, webSearch } from "./search.js";
+export type { SearchResult } from "./search.js";
 
 export function deduplicateAndFormatSources(
   searchResults: SearchResult[],
