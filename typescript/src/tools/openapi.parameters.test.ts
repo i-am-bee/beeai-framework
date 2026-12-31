@@ -349,3 +349,60 @@ describe("OpenAPITool parameter descriptions", () => {
     });
   });
 });
+
+describe("OpenAPITool required inputs", () => {
+  function petSpec(operation: object) {
+    return {
+      ...schema(),
+      paths: {
+        "/pets/{petId}": {
+          delete: { responses: { "200": { description: "Deleted" } }, ...operation },
+        },
+      },
+    };
+  }
+
+  it("requires the parameters object when an operation has a required parameter", async () => {
+    const tool = createTool(
+      petSpec({
+        parameters: [{ name: "petId", in: "path", required: true, schema: { type: "string" } }],
+      }),
+    );
+
+    await expect(tool.run({ path: "/pets/{petId}", method: "delete" })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+
+    await tool.run({ path: "/pets/{petId}", method: "delete", parameters: { petId: "1" } });
+    expect(request().url.pathname).toBe("/api/pets/1");
+  });
+
+  it("requires the body only when the operation requires it", async () => {
+    const content = { "application/json": { schema: { type: "object" } } };
+    const createWithBody = (requestBody: object) =>
+      createTool({
+        ...schema(),
+        paths: {
+          "/pets": { post: { requestBody, responses: { "200": { description: "Created" } } } },
+        },
+      });
+
+    const required = createWithBody({ required: true, content });
+    await expect(required.run({ path: "/pets", method: "post" })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+
+    await createWithBody({ content }).run({ path: "/pets", method: "post" });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
+  it("accepts a call without parameters when the configuration sets the required headers", async () => {
+    const parameters = [
+      { name: "X-Region", in: "header", required: true, schema: { type: "string" } },
+      { name: "Authorization", in: "header", required: true, schema: { type: "string" } },
+      { name: "limit", in: "query", schema: { type: "integer" } },
+    ];
+    const tool = createTool(schema(parameters), { headers: { "x-region": "east" } });
+
+    await tool.run({ path: "/pets", method: "get" });
+    expect(request().headers.get("X-Region")).toBe("east");
+  });
+});
