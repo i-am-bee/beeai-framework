@@ -4,7 +4,9 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
+import type { AddressInfo } from "node:net";
+import express from "express";
 import { z } from "zod";
 import { ChatCompletionAPI } from "@/adapters/openai/serve/api.js";
 import { ResponsesAPI } from "@/adapters/openai/serve/responses_api.js";
@@ -122,7 +124,7 @@ function createRequirementAgent(): AnyAgent {
 async function stream(api: ChatCompletionAPI | ResponsesAPI, body: object): Promise<string> {
   const req = Object.assign(new EventEmitter(), { body, headers: {} });
   const chunks: string[] = [];
-  const res = {
+  const res = Object.assign(new EventEmitter(), {
     writableEnded: false,
     destroyed: false,
     setHeader: () => res,
@@ -132,7 +134,7 @@ async function stream(api: ChatCompletionAPI | ResponsesAPI, body: object): Prom
     end: () => {
       res.writableEnded = true;
     },
-  };
+  });
   await (api as any).handler(req, res);
   return chunks.join("");
 }
@@ -217,5 +219,64 @@ describe("OpenAI-compatible server streaming", () => {
       .map((event) => JSON.parse(event.split("\ndata: ")[1]).delta);
 
     expect(deltas).toEqual(["requirement done"]);
+  });
+});
+
+describe("OpenAI-compatible server disconnects", () => {
+  /** Waits for the abort signal, and gives up after a while so that a failing test ends. */
+  class SlowModel extends ScriptedModel {
+    readonly progress = new EventEmitter();
+    async _create(_input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+      this.progress.emit("started");
+      await Promise.race([
+        once(ctx.signal, "abort"),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
+      this.progress.emit("finished", ctx.signal.aborted);
+      return new ChatModelOutput([new AssistantMessage("too late")]);
+    }
+  }
+
+  it.each([
+    { API: ChatCompletionAPI, path: "/chat/completions", stream: true },
+    { API: ChatCompletionAPI, path: "/chat/completions", stream: false },
+    { API: ResponsesAPI, path: "/responses", stream: true },
+    { API: ResponsesAPI, path: "/responses", stream: false },
+  ])("aborts the agent run ($path, stream: $stream)", async ({ API, path, stream }) => {
+    const model = new SlowModel();
+    const started = once(model.progress, "started");
+    const finished = once(model.progress, "finished");
+    const agent = new RequirementAgent({
+      llm: model,
+      memory: new UnconstrainedMemory(),
+      tools: [],
+    });
+    vi.spyOn(agent, "clone").mockResolvedValue(agent);
+
+    const server = express()
+      .use(new API(async () => agent as unknown as AnyAgent).router)
+      .listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const client = new AbortController();
+      const request = fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "agent",
+          stream,
+          messages: [{ role: "user", content: "hi" }],
+          input: "hi",
+        }),
+        signal: client.signal,
+      }).then((response) => response.text());
+
+      await started;
+      client.abort();
+      await expect(request).rejects.toThrow();
+      expect(await finished).toEqual([true]);
+    } finally {
+      server.close();
+    }
   });
 });
