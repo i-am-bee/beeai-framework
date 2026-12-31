@@ -6,7 +6,7 @@
 import express, { Request, Response, Router } from "express";
 import { randomUUID } from "node:crypto";
 import { AnyAgent } from "@/agents/types.js";
-import { transformRequestMessages } from "./utils.js";
+import { REQUEST_BODY_LIMIT, transformRequestMessages } from "./utils.js";
 import { ChatCompletionRequestBody, ChatCompletionResponse } from "./types.js";
 import { Logger } from "@/logger/logger.js";
 import { isApiKeyValid } from "@/internals/helpers/auth.js";
@@ -23,7 +23,7 @@ export class ChatCompletionAPI {
     private readonly apiKey?: string,
   ) {
     this.router = express.Router();
-    this.router.use(express.json());
+    this.router.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 
     this.router.post("/chat/completions", this.handler.bind(this));
   }

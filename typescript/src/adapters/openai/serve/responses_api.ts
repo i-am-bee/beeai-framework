@@ -28,6 +28,7 @@ import {
   ResponsesStreamPartOutputText,
   ResponsesStreamError,
 } from "./responses_types.js";
+import { REQUEST_BODY_LIMIT } from "./utils.js";
 
 const logger = Logger.root.child({
   name: "OpenAI Responses API",
@@ -41,7 +42,7 @@ export class ResponsesAPI {
     private readonly apiKey?: string,
   ) {
     this.router = express.Router();
-    this.router.use(express.json());
+    this.router.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 
     this.router.post("/responses", this.handler.bind(this));
   }
