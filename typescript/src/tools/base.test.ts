@@ -23,6 +23,7 @@ import { SlidingCache } from "@/cache/slidingCache.js";
 import { Serializer } from "@/serializer/serializer.js";
 import { verifyDeserialization } from "@tests/e2e/utils.js";
 import { Emitter } from "@/emitter/emitter.js";
+import { RunContext } from "@/context.js";
 
 describe("JSON tool output", () => {
   test.each([0, -0, false, true, 1, -2, 0.5])(
@@ -252,6 +253,45 @@ describe("Base Tool", () => {
       expect((e as ToolError).errors[0]).toBe(abortError);
     }
     expect(handler).toBeCalledTimes(2);
+  });
+
+  it("Stops retries when a parent run is aborted", async () => {
+    vi.useRealTimers();
+
+    const handler = vi.fn(async () => {
+      throw new Error("transient");
+    });
+    const tool = createDummyTool(
+      {
+        retryOptions: {
+          maxRetries: 3,
+          factor: 1,
+        },
+      },
+      handler,
+    );
+
+    const parent = {
+      emitter: Emitter.root.child({
+        namespace: ["agent", "parent"],
+        creator: {},
+      }),
+    };
+    const controller = new AbortController();
+    const run = RunContext.enter(parent, { params: {}, signal: controller.signal }, async () =>
+      tool.run({ query: "Hello!" }),
+    );
+    const pending = run.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    controller.abort(new Error("stop"));
+    await expect(run).rejects.toThrow();
+    await pending;
+    await setTimeout(1500);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   interface CacheTestInput {
