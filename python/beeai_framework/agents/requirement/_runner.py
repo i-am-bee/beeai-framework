@@ -87,6 +87,10 @@ class RequirementAgentRunner:
     def state(self) -> RequirementAgentRunState:
         return self._state
 
+    @property
+    def final_answer_name(self) -> str:
+        return self._reasoner.final_answer.name
+
     def _increment_iteration(self) -> None:
         self._state.iteration += 1
 

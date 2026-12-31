@@ -41,7 +41,7 @@ from beeai_framework.runnable import runnable_entry
 from beeai_framework.template import PromptTemplate
 from beeai_framework.tools import AnyTool
 from beeai_framework.utils.dicts import exclude_none
-from beeai_framework.utils.lists import cast_list
+from beeai_framework.utils.lists import cast_list, find_index
 from beeai_framework.utils.models import update_model
 
 RequirementAgentRequirement = Requirement[RequirementAgentRunState]
@@ -207,7 +207,7 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             # run task (the caller still sees the AbortError), while a cancellation from
             # outside, with the signal intact, is not an abort and saves nothing.
             if self._save_intermediate_steps and (isinstance(e, AbortError) or RunContext.get().signal.aborted):
-                await self._save_aborted_turn(runner)
+                await self._save_aborted_turn(runner, start=len(self.memory.messages) + len(new_messages))
             raise
         finally:
             runner.destroy()
@@ -225,43 +225,56 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             state=final_state,
         )
 
-    async def _save_aborted_turn(self, runner: RequirementAgentRunner) -> None:
+    async def _save_aborted_turn(self, runner: RequirementAgentRunner, *, start: int) -> None:
         """Save the finished part of a stopped turn to the agent's memory.
 
-        Only the messages of this turn are considered: if no tool call of the turn has a
-        result, the memory stays as it was. Calls without a result are left out (chat APIs
+        The messages from `start` on were created by this run: if no tool call among them has
+        a result, the memory stays as it was. Calls without a result are left out (chat APIs
         reject them), and a short note at the end says the turn was stopped and names the
-        interrupted call, whose effect is unknown.
+        interrupted call with its arguments, since its effect is unknown.
         """
-        history_size = len(self.memory.messages)
-        messages = [message for message in runner.state.memory.messages if not message.meta.get(TEMP_MESSAGE_META_KEY)]
-        if not any(isinstance(message, ToolMessage) for message in messages[history_size:]):
+        messages = runner.state.memory.messages
+        if not any(isinstance(message, ToolMessage) for message in messages[start:]):
             return
 
+        # Only the last step can be unfinished. Look at it alone, as some providers reuse tool call ids.
+        last_step = find_index(
+            messages,
+            lambda message: isinstance(message, AssistantMessage) and bool(message.get_tool_calls()),
+            reverse_traversal=True,
+        )
+        while last_step > start and isinstance(messages[last_step - 1], AssistantMessage):
+            last_step -= 1  # one response can hold several messages
+        finished, step = messages[:last_step], messages[last_step:]
         answered = {
             result.tool_call_id
-            for message in messages
+            for message in step
             if isinstance(message, ToolMessage)
             for result in message.get_tool_results()
         }
-        interrupted = list(
-            dict.fromkeys(
-                call.tool_name
-                for message in messages
+        # The calls run one by one, so only the first one without a result can have started.
+        interrupted = next(
+            (
+                call
+                for message in step
                 if isinstance(message, AssistantMessage)
                 for call in message.get_tool_calls()
-                if call.id not in answered
-            )
+                if call.id not in answered and call.tool_name != runner.final_answer_name
+            ),
+            None,
         )
 
         note = "The run was stopped before this turn was complete."
-        if len(interrupted) == 1:
-            note += f" The tool call '{interrupted[0]}' was interrupted, so it may or may not have taken effect."
-        elif interrupted:
-            names = ", ".join(f"'{name}'" for name in interrupted)
-            note += f" The tool calls {names} were interrupted, so they may or may not have taken effect."
+        if interrupted:
+            note += (
+                f" The tool call {interrupted.tool_name}({interrupted.args}) was interrupted,"
+                " so it may or may not have taken effect."
+            )
 
-        await self.memory.replace([*omit_unanswered_tool_calls(messages), AssistantMessage(note)])
+        kept = [*finished, *omit_unanswered_tool_calls(step)]
+        await self.memory.replace(
+            [*(message for message in kept if not message.meta.get(TEMP_MESSAGE_META_KEY)), AssistantMessage(note)]
+        )
 
     def _process_input(
         self, input: str | list[AnyMessage], backstory: str | None, expected_output: Any

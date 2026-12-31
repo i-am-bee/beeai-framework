@@ -9,6 +9,7 @@ from beeai_framework.backend import (
     AssistantMessage,
     ChatModelOutput,
     MessageToolCallContent,
+    MessageToolResultContent,
     ToolMessage,
     UserMessage,
 )
@@ -106,7 +107,82 @@ async def test_an_aborted_run_keeps_finished_calls_of_an_interrupted_message() -
     assert tool_results(memory) == ["email sent to 1"]
     note = memory.messages[-1]
     assert isinstance(note, AssistantMessage)
-    assert "send_email" in note.text and "stopped" in note.text
+    assert "stopped" in note.text
+    # The finished call to the same tool is in the memory, so the note has to tell the two apart.
+    assert 'send_email({"customer": "2"}) was interrupted' in note.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("split", [False, True], ids=["one-message", "message-per-call"])
+async def test_the_note_names_only_the_call_that_was_running(split: bool) -> None:
+    sent: list[str] = []
+    calls = [
+        MessageToolCallContent(id=f"call_{i}", tool_name="send_email", args=f'{{"customer": "{i}"}}') for i in (2, 3)
+    ]
+    step: list[AnyMessage] = [AssistantMessage(call) for call in calls] if split else [AssistantMessage([*calls])]
+    llm = ScriptedChatModel([[tool_call_message("send_email", {"customer": "1"}, call_id="call_1")], step])
+    llm.allow_parallel_tool_calls = True
+    memory = UnconstrainedMemory()
+    agent = RequirementAgent(llm=llm, tools=[make_email_tool(sent, abort_on="2")], memory=memory)
+
+    with pytest.raises(AbortError):
+        await agent.run("email customers 1 to 3")
+
+    assert sent == ["1"]
+    assert [type(message) for message in memory.messages] == [
+        UserMessage,
+        AssistantMessage,
+        ToolMessage,
+        AssistantMessage,
+    ]
+    note = memory.messages[-1].text
+    assert 'send_email({"customer": "2"}) was interrupted' in note
+    assert '"3"' not in note
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_an_interrupted_call_that_reuses_an_id_is_left_out() -> None:
+    llm = ScriptedChatModel(
+        [
+            [tool_call_message("send_email", {"customer": "1"}, call_id="call_0")],
+            [tool_call_message("send_email", {"customer": "2"}, call_id="call_0")],
+        ]
+    )
+    memory = UnconstrainedMemory()
+    agent = RequirementAgent(llm=llm, tools=[make_email_tool([], abort_on="2")], memory=memory)
+
+    with pytest.raises(AbortError):
+        await agent.run("email customers 1 and 2")
+
+    calls = [
+        call.args
+        for message in memory.messages
+        if isinstance(message, AssistantMessage)
+        for call in message.get_tool_calls()
+    ]
+    assert calls == ['{"customer": "1"}']
+    assert 'send_email({"customer": "2"}) was interrupted' in memory.messages[-1].text
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_tool_results_in_the_input_do_not_count_as_finished_calls() -> None:
+    memory = UnconstrainedMemory()
+    llm = ScriptedChatModel([[tool_call_message("send_email", {"customer": "1"}, call_id="call_2")]])
+    agent = RequirementAgent(llm=llm, tools=[make_email_tool([], abort_on="1")], memory=memory)
+
+    with pytest.raises(AbortError):
+        await agent.run(
+            [
+                tool_call_message("lookup", {}, call_id="call_1"),
+                ToolMessage(MessageToolResultContent(tool_name="lookup", tool_call_id="call_1", result="found")),
+                UserMessage("email customer 1"),
+            ]
+        )
+
+    assert memory.messages == []
 
 
 @pytest.mark.asyncio
