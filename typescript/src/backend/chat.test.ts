@@ -194,6 +194,28 @@ describe("ChatModelOutput usage merging", () => {
   });
 });
 
+describe("ChatModelOutput message merging", () => {
+  it("keeps the metadata of every chunk in the message metadata", () => {
+    const chunks = [
+      new AssistantMessage("Hello ", { model: "test" }, "msg_1"),
+      new AssistantMessage("world", { role: "user", finishReason: "stop" }, "msg_1"),
+    ];
+
+    const { messages } = ChatModelOutput.fromChunks(
+      chunks.map((msg) => new ChatModelOutput([msg])),
+    );
+
+    expect(messages).toHaveLength(1);
+    expect(messages[0].text).toBe("Hello world");
+    expect(messages[0].meta).toMatchObject({ model: "test", role: "user", finishReason: "stop" });
+    // the metadata used to be written over the fields of the message
+    expect(messages[0].role).toBe("assistant");
+    expect(messages[0]).not.toHaveProperty("finishReason");
+    // the chunks themselves stay as they were
+    expect(chunks[0].meta).not.toHaveProperty("finishReason");
+  });
+});
+
 describe("ChatModelOutput tool call merging", () => {
   // used to push to the message it was iterating over and never finish
   it.each(["call_1", ""])("joins chunks of one message, next id is '%s'", (nextId) => {

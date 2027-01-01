@@ -9,6 +9,7 @@ import { UserMessage } from "@/backend/message.js";
 import { DynamicTool, StringToolOutput } from "@/tools/base.js";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { AIMessageChunk } from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 
@@ -59,6 +60,29 @@ describe("LangChain chat adapter finish reason", () => {
       prepare(new AIMessageChunk({ content: "", response_metadata: {} })),
     ];
     expect(ChatModelOutput.fromChunks(chunks).finishReason).toBe("length");
+  });
+});
+
+describe("LangChain chat adapter response metadata", () => {
+  it("keeps the metadata of every streamed chunk", async () => {
+    class FakeModel extends FakeListChatModel {
+      async *_streamResponseChunks() {
+        for (const [text, response_metadata] of [
+          ["Hello ", { model_name: "test" }],
+          ["world", { finish_reason: "stop" }],
+        ] as const) {
+          const message = new AIMessageChunk({ content: text, response_metadata });
+          yield new ChatGenerationChunk({ text, message });
+        }
+      }
+    }
+    const model = new LangChainChatModel(new FakeModel({ responses: [] }));
+
+    const out = await model.create({ messages: [new UserMessage("x")], stream: true });
+
+    expect(out.getTextContent()).toBe("Hello world");
+    expect(out.messages).toHaveLength(1);
+    expect(out.messages[0].meta).toMatchObject({ model_name: "test", finish_reason: "stop" });
   });
 });
 
