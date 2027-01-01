@@ -260,7 +260,12 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
                                 f"Task status ({a2a_types.TaskState.Name(task.status.state)}) is not complete."
                             )
 
-                        agent_history = [h for h in _history_with_status(task) if h.role == a2a_types.Role.ROLE_AGENT]
+                        # a continued task comes back with its whole history, the earlier replies are already in memory
+                        history = _history_with_status(task)
+                        sent_index = next(
+                            (i for i, h in enumerate(history) if h.message_id == request.message.message_id), -1
+                        )
+                        agent_history = [h for h in history[sent_index + 1 :] if h.role == a2a_types.Role.ROLE_AGENT]
                         if task.artifacts:
                             results = list(task.artifacts)
                         elif agent_history:
