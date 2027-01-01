@@ -222,18 +222,19 @@ class DefaultRunner(BaseRunner):
                 raw=output, state=ReActAgentIterationResult.model_validate(parser.final_state, strict=False)
             )
 
-        if self._options and self._options.execution and self._options.execution.max_retries_per_step:
-            max_retries = self._options.execution.max_retries_per_step
-        else:
-            max_retries = 0
+        # An explicit 0 means no retries. Fall back to 1 only when the setting is unset,
+        # which still covers an empty LiteLLM reply on the first attempt.
+        configured_retries = (
+            self._options.execution.max_retries_per_step if self._options and self._options.execution else None
+        )
+        max_retries = 1 if configured_retries is None else configured_retries
 
         return await Retryable(
             RetryableInput(
                 on_retry=on_retry,
                 on_error=on_error,
                 executor=executor,
-                # we need to handle empty results from LiteLLM
-                config=RetryableConfig(max_retries=max(max_retries, 1), signal=input.signal),
+                config=RetryableConfig(max_retries=max_retries, signal=input.signal),
             )
         ).get()
 
