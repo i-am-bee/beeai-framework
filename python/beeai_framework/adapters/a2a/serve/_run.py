@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, cast
 
 from beeai_framework.context import storage as run_context_storage
@@ -19,6 +20,7 @@ try:
     import a2a.server.events as a2a_events
     import a2a.server.tasks as a2a_server_tasks
     import a2a.types as a2a_types
+    import a2a.utils.errors as a2a_errors
 except ModuleNotFoundError as e:
     raise ModuleNotFoundError(
         "Optional module [a2a] not found.\nRun 'pip install \"beeai-framework[a2a]\"' to install."
@@ -43,6 +45,7 @@ class A2ARun:
         event_queue: a2a_events.EventQueue,
         *,
         input_timeout: float,
+        can_wait: Callable[[], bool],
     ) -> None:
         self.context = context
         self.event_queue = event_queue
@@ -50,12 +53,14 @@ class A2ARun:
         self.asked = False
         """Whether the client was asked something, the rest of the run is then reported on the task."""
         self._input_timeout = input_timeout
+        self._can_wait = can_wait
         self._controller = AbortController()
         self._task: asyncio.Task[None] | None = None
         self._answer: asyncio.Future[a2a_types.Message] | None = None
+        self._claimed: asyncio.Future[a2a_types.Message] | None = None
         self._question = ""
         self._suspended = asyncio.Event()
-        self._expired = False
+        self._stop_reason: str | None = None
         # tools can run concurrently, but a task can only ask one question at a time
         self._ask_lock = asyncio.Lock()
 
@@ -66,6 +71,35 @@ class A2ARun:
     @property
     def suspended(self) -> bool:
         return self._suspended.is_set()
+
+    @property
+    def waiting(self) -> bool:
+        """Whether a question is open, which is the case slightly before the run is suspended."""
+        return self._answer is not None
+
+    @contextmanager
+    def claim(self) -> Iterator[None]:
+        """Reserves the open question for one request, and rejects the request if there is none to answer.
+
+        a2a-sdk queues a message that arrives while the run is working. It is then either dropped, or taken as the
+        answer to a later question that the client has not seen yet.
+        """
+        # a run that is about to fail accepts the message, the client then gets the failed task
+        if not self.asked or self._stop_reason:
+            yield
+            return
+        question = self._answer
+        if question is None or question is self._claimed:
+            raise a2a_errors.UnsupportedOperationError(
+                message=f"Task {self.context.task_id} is still running, it accepts a message only when it asks for one."
+            )
+        self._claimed = question
+        try:
+            yield
+        finally:
+            # the request can fail before it reaches the run, the question then stays open for another one
+            if self._claimed is question:
+                self._claimed = None
 
     def start(self, body: Callable[[A2ARun], Awaitable[None]], on_done: Callable[[], None]) -> None:
         def done(task: asyncio.Task[None]) -> None:
@@ -85,11 +119,9 @@ class A2ARun:
         try:
             await body(self)
         except asyncio.CancelledError:
-            if not self._expired:
+            if not self._stop_reason:
                 raise
-            await self.updater.failed(
-                self._message(f"The run was stopped, no answer was received within {self._input_timeout:g} seconds.")
-            )
+            await self.updater.failed(self._message(self._stop_reason))
         finally:
             reset()
 
@@ -114,6 +146,7 @@ class A2ARun:
         if not context.message or any(message.message_id == context.message.message_id for message in history):
             # a repeated message has answered an earlier question, it says nothing about the current one
             logger.warning(f"Ignoring a repeated message of the task {context.task_id}.")
+            self._claimed = None
             await self.updater.requires_input(self._message(self._question))
             return
         # consumed before any await, so it can't be answered twice nor expire meanwhile
@@ -160,7 +193,12 @@ class A2ARun:
             self.asked = True
 
             loop = asyncio.get_running_loop()
-            answer = self._answer = loop.create_future()
+            answer = loop.create_future()
+            if not self._can_wait():
+                self._stop("The run was stopped, too many runs are waiting for an answer.")
+                return await answer  # never answered, the cancellation arrives here
+            # counts as waiting before any await, so concurrent runs can't exceed the limit
+            self._answer = answer
             self._question = prompt
             await self.updater.requires_input(self._message(prompt))
             timer = loop.call_later(self._input_timeout, self._expire, answer)
@@ -185,10 +223,15 @@ class A2ARun:
 
     def _expire(self, answer: asyncio.Future[a2a_types.Message]) -> None:
         # already answered
-        if self._answer is not answer or self._task is None:
+        if self._answer is not answer:
             return
+        self._stop(f"The run was stopped, no answer was received within {self._input_timeout:g} seconds.")
+
+    def _stop(self, reason: str) -> None:
+        """Ends the run and fails the task, the tool that asked is not executed."""
+        assert self._task is not None
         self._answer = None
-        self._expired = True
+        self._stop_reason = reason
         self._suspended.clear()
         self._task.cancel()
 

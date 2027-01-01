@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+from contextlib import AbstractContextManager, nullcontext
 from typing import Generic
 
 from typing_extensions import TypeVar, override
@@ -35,6 +36,9 @@ logger = Logger(__name__)
 DEFAULT_INPUT_TIMEOUT = 300.0
 """Seconds a run waits for the client to answer a question (e.g. a tool approval)."""
 
+DEFAULT_MAX_PENDING = 128
+"""Number of runs that can wait for an answer at the same time."""
+
 
 class BaseA2AExecutor(a2a_agent_execution.AgentExecutor, Generic[AnyRunnableTypeVar]):
     def __init__(
@@ -44,13 +48,17 @@ class BaseA2AExecutor(a2a_agent_execution.AgentExecutor, Generic[AnyRunnableType
         *,
         memory_manager: MemoryManager,
         input_timeout: float | None = None,
+        max_pending: int | None = None,
     ) -> None:
         super().__init__()
         if input_timeout is not None and input_timeout <= 0:
             raise ValueError("The input_timeout must be greater than 0.")
+        if max_pending is not None and max_pending <= 0:
+            raise ValueError("The max_pending must be greater than 0.")
         self._runnable = runnable
         self.agent_card = agent_card
         self._input_timeout = input_timeout or DEFAULT_INPUT_TIMEOUT
+        self._max_pending = max_pending or DEFAULT_MAX_PENDING
         self._runs: list[A2ARun] = []
         self._memory_manager = memory_manager
 
@@ -126,13 +134,21 @@ class BaseA2AExecutor(a2a_agent_execution.AgentExecutor, Generic[AnyRunnableType
         """Stops the runs that wait for an answer of the client, no request is there to stop them."""
         await asyncio.gather(*(run.close() for run in list(self._runs)))
 
+    def claim_run(self, task_id: str) -> AbstractContextManager[None]:
+        """Rejects a message of a task whose run is working after an answer, see `A2ARun.claim`."""
+        run = self._find_run(task_id)
+        return run.claim() if run else nullcontext()
+
+    def _can_wait(self) -> bool:
+        return sum(run.waiting for run in self._runs) < self._max_pending
+
     def _find_run(self, task_id: str | None) -> A2ARun | None:
         # the latest one, a follow-up request for the same task may have started its own run meanwhile
         return next((run for run in reversed(self._runs) if task_id and run.context.task_id == task_id), None)
 
     def _start_run(self, context: a2a_agent_execution.RequestContext, event_queue: a2a_events.EventQueue) -> A2ARun:
         # registered before any await, so a cancel() that arrives during the setup still aborts this run
-        run = A2ARun(context, event_queue, input_timeout=self._input_timeout)
+        run = A2ARun(context, event_queue, input_timeout=self._input_timeout, can_wait=self._can_wait)
         self._runs.append(run)
         run.start(self._process_run, on_done=lambda: self._runs.remove(run))
         return run

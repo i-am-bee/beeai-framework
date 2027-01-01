@@ -14,7 +14,7 @@ import httpx
 import pytest
 from a2a.server.context import ServerCallContext
 from a2a.server.tasks import InMemoryTaskStore
-from a2a.utils.errors import A2AError
+from a2a.utils.errors import A2AError, TaskNotFoundError, UnsupportedOperationError
 from starlette.applications import Starlette
 
 import beeai_framework.adapters.a2a.serve.server as a2a_server
@@ -95,7 +95,15 @@ class Served:
     def agent(self) -> A2AAgent:
         return A2AAgent(agent_card=self.card, memory=UnconstrainedMemory())
 
-    async def send(self, text: str, task: a2a_types.Task | None = None, message_id: str | None = None) -> Any:
+    async def send(
+        self,
+        text: str,
+        task: a2a_types.Task | None = None,
+        message_id: str | None = None,
+        *,
+        streaming: bool = False,
+        user: str = "owner",
+    ) -> Any:
         message = a2a_types.Message(
             message_id=message_id or str(uuid4()),
             role=a2a_types.Role.ROLE_USER,
@@ -103,7 +111,12 @@ class Served:
             task_id=task.id if task else None,
             context_id=task.context_id if task else None,
         )
-        return await self.handler.on_message_send(a2a_types.SendMessageRequest(message=message), ServerCallContext())
+        request, context = a2a_types.SendMessageRequest(message=message), ServerCallContext(state={"user": user})
+        if not streaming:
+            return await self.handler.on_message_send(request, context)
+        async for _ in self.handler.on_message_send_stream(request, context):
+            pass
+        return await self.get(a2a_types.Task(id=message.task_id))
 
     async def get(self, task: a2a_types.Task) -> a2a_types.Task:
         return await self.handler.on_get_task(a2a_types.GetTaskRequest(id=task.id), ServerCallContext())
@@ -299,6 +312,127 @@ async def test_invalid_input_timeout_is_rejected(input_timeout: float, monkeypat
     with pytest.raises(ValueError, match="input_timeout"):
         async with serve(monkeypatch, make_agent(make_pay_tool()[0])[0], input_timeout=input_timeout):
             pass
+
+
+@pytest.mark.parametrize("concurrent", [True, False])
+async def test_waiting_runs_are_limited(concurrent: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    pay, paid = make_pay_tool()
+    call: list[AnyMessage] = [tool_call_message("pay", {"amount": 500})]
+    agent, _ = make_agent(pay, [call, call, call, [final_answer_message("Done")], call])
+    async with serve(monkeypatch, agent, max_pending=2) as served:
+        if concurrent:
+            tasks = await asyncio.gather(*(served.send("Pay the invoice") for _ in range(3)))
+        else:
+            tasks = [await served.send("Pay the invoice") for _ in range(3)]
+        waiting = [task for task in tasks if task.status.state == INPUT_REQUIRED]
+        [failed] = [task for task in tasks if task.status.state == FAILED]
+        assert len(waiting) == len(served.runs) == 2
+        assert text_of(failed) == "The run was stopped, too many runs are waiting for an answer."
+        assert paid == []
+
+        # an answer makes room for another run
+        assert (await served.send("yes", waiting[0])).status.state == COMPLETED
+        assert (await served.send("Pay the invoice")).status.state == INPUT_REQUIRED
+        assert paid == [500]
+
+
+async def test_plain_runnable_fails_above_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with serve(monkeypatch, Survey(), max_pending=1) as served:
+        assert (await served.send("Start")).status.state == INPUT_REQUIRED
+        task = await served.send("Start")
+        assert task.status.state == FAILED
+        assert "too many runs are waiting" in text_of(task)
+        assert len(served.runs) == 1
+
+
+@pytest.mark.parametrize("max_pending", [0, -1])
+async def test_invalid_max_pending_is_rejected(max_pending: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="max_pending"):
+        async with serve(monkeypatch, make_agent(make_pay_tool()[0])[0], max_pending=max_pending):
+            pass
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_message_to_a_working_run_is_rejected(streaming: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+    paid: list[int] = []
+
+    @tool
+    async def pay(amount: int) -> str:
+        """Pays an invoice."""
+        started.set()
+        await release.wait()
+        paid.append(amount)
+        return "paid"
+
+    responses: list[list[AnyMessage]] = [
+        [tool_call_message("pay", {"amount": 1})],
+        [tool_call_message("pay", {"amount": 2})],
+        [final_answer_message("Done")],
+    ]
+    async with serve(monkeypatch, make_agent(pay, responses)[0]) as served:
+        task = await served.send("Pay the invoices")
+        answer = asyncio.create_task(served.send("yes", task))
+        await started.wait()
+        with pytest.raises(UnsupportedOperationError, match="still running"):
+            await asyncio.wait_for(served.send("yes", task, streaming=streaming), timeout=2)
+        release.set()
+
+        # the rejected message neither disturbs the run nor approves the tool that is asked next
+        task = await answer
+        await asyncio.sleep(0.05)
+        assert (await served.get(task)).status.state == INPUT_REQUIRED
+        assert '"amount": 2' in text_of(task)
+        assert paid == [1]
+        assert (await served.send("yes", task, streaming=streaming)).status.state == COMPLETED
+        assert paid == [1, 2]
+
+
+async def test_only_one_of_two_simultaneous_answers_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    pay, paid = make_pay_tool()
+    responses: list[list[AnyMessage]] = [
+        [tool_call_message("pay", {"amount": 1})],
+        [tool_call_message("pay", {"amount": 2})],
+        [final_answer_message("Done")],
+    ]
+    async with serve(monkeypatch, make_agent(pay, responses)[0]) as served:
+        task = await served.send("Pay the invoices")
+        results = await asyncio.gather(*(served.send("yes", task) for _ in range(2)), return_exceptions=True)
+        await asyncio.sleep(0.05)
+        assert [type(result) for result in results] == [a2a_types.Task, UnsupportedOperationError]
+        assert (await served.get(task)).status.state == INPUT_REQUIRED
+        assert paid == [1]
+
+
+async def test_question_stays_open_after_an_invalid_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    pay, paid = make_pay_tool()
+    async with serve(monkeypatch, make_agent(pay)[0]) as served:
+        task = await served.send("Pay the invoice")
+        with pytest.raises(A2AError, match="does not match"):
+            await served.send("yes", a2a_types.Task(id=task.id, context_id="other"))
+        assert (await served.send("yes", task)).status.state == COMPLETED
+        assert paid == [500]
+
+
+async def test_working_run_is_not_revealed_to_another_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    @tool
+    async def pay(amount: int) -> str:
+        """Pays an invoice."""
+        started.set()
+        await release.wait()
+        return "paid"
+
+    task_store = InMemoryTaskStore(owner_resolver=lambda context: context.state.get("user", "owner"))
+    async with serve(monkeypatch, make_agent(pay)[0], task_store=task_store) as served:
+        task = await served.send("Pay the invoice")
+        answer = asyncio.create_task(served.send("yes", task))
+        await started.wait()
+        with pytest.raises(TaskNotFoundError):
+            await asyncio.wait_for(served.send("yes", task, user="somebody else"), timeout=2)
+        release.set()
+        assert (await answer).status.state == COMPLETED
 
 
 async def test_shutdown_stops_the_waiting_runs(monkeypatch: pytest.MonkeyPatch) -> None:

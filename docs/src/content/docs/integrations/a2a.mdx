@@ -194,7 +194,11 @@ An explicit `handler` of the requirement still takes precedence.
 The run waits for the answer in the memory of the server process. If no answer comes within
 `input_timeout` seconds (300 by default, set it with `server.register(agent, input_timeout=...)`),
 the task fails and the tool is not executed. Canceling the task or stopping the server ends the
-wait too.
+wait too. At most `max_pending` runs wait at the same time (128 by default, shared by all clients of
+the server). Above it, a run that needs an answer fails without executing the tool.
+
+After an answer, the task accepts the next message only when it asks again. A message that arrives
+while the run is still working is rejected with an `UnsupportedOperationError`.
 
 **Protocol versions (Python)**
 

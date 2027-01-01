@@ -40,9 +40,14 @@ class BaseA2AAgentExecutor(BaseA2AExecutor[AnyAgentLike]):
         send_trajectory: bool | None = True,
         execution: AgentExecutionConfig | None = None,
         input_timeout: float | None = None,
+        max_pending: int | None = None,
     ) -> None:
         super().__init__(
-            runnable=agent, agent_card=agent_card, memory_manager=memory_manager, input_timeout=input_timeout
+            runnable=agent,
+            agent_card=agent_card,
+            memory_manager=memory_manager,
+            input_timeout=input_timeout,
+            max_pending=max_pending,
         )
         self._send_trajectory = send_trajectory
         self._execution_options = agent_execution_options(execution)
