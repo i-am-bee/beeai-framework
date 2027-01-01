@@ -369,3 +369,60 @@ describe("ChatModel output cut off by the token limit", () => {
     expect(createSpy).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ChatModel tool calls without arguments", () => {
+  const listFiles = new DynamicTool({
+    name: "list_files",
+    description: "List the files in the workspace.",
+    inputSchema: { type: "object", properties: {} },
+    handler: async () => new StringToolOutput("a.txt"),
+  });
+
+  class EmptyArgsChatModel extends TestChatModel {
+    constructor(
+      private readonly args: string,
+      private readonly finishReason?: ChatModelOutput["finishReason"],
+    ) {
+      super();
+    }
+
+    async _create(_input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+      return new ChatModelOutput(
+        [
+          new AssistantMessage([
+            { type: "tool-call", toolCallId: "call_1", toolName: "list_files", input: this.args },
+          ]),
+        ],
+        undefined,
+        this.finishReason,
+      );
+    }
+  }
+
+  it.each([false, true])(
+    "treats empty arguments as an empty object (stream: %s)",
+    async (stream) => {
+      const model = new EmptyArgsChatModel("");
+      const result = await model.create({
+        messages: [new UserMessage("What is here?")],
+        tools: [listFiles],
+        stream,
+      });
+      expect(result.getToolCalls().map((call) => call.input)).toEqual([{}]);
+    },
+  );
+
+  it("does not fill in empty arguments when the reply was cut off", async () => {
+    const model = new EmptyArgsChatModel("", "length");
+    const createSpy = vi.spyOn(model, "_create");
+
+    await expect(
+      model.create({
+        messages: [new UserMessage("What is here?")],
+        tools: [listFiles],
+        maxRetries: 3,
+      }),
+    ).rejects.toThrow(/output token limit/);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+  });
+});

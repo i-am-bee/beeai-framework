@@ -292,6 +292,12 @@ export abstract class ChatModel extends Serializable {
                   });
                 }
 
+                // OpenAI-compatible servers can send "" for a tool that takes no parameters.
+                // Same rule as the Python ChatModel: blank arguments become {}.
+                if (isString(toolCall.input) && !toolCall.input.trim()) {
+                  toolCall.input = "{}";
+                }
+
                 if (!isToolCallValid(toolCall)) {
                   throw new ChatModelToolCallError("Malformed tool call.", [], {
                     generatedContent: isString(toolCall.input)
