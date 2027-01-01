@@ -382,4 +382,26 @@ describe("OpenAI-compatible server requests", () => {
     expect(status).toBe(200);
     expect(received.some((msg) => msg.text === content)).toBe(true);
   });
+
+  it.each([ChatCompletionAPI, ResponsesAPI])(
+    "checks the API key before the body (%o)",
+    async (API) => {
+      const factory = vi.fn();
+      const server = express().use(new API(factory, "secret").router).listen(0, "127.0.0.1");
+      onTestFinished(() => void server.close());
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const path = API === ResponsesAPI ? "responses" : "chat/completions";
+      const send = (key: string) =>
+        fetch(`http://127.0.0.1:${port}/${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${key}` },
+          body: "{ not json",
+        });
+
+      expect((await send("wrong")).status).toBe(401);
+      expect((await send("secret")).status).toBe(400);
+      expect(factory).not.toHaveBeenCalled();
+    },
+  );
 });

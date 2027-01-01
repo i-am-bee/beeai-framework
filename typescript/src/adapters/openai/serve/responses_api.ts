@@ -7,7 +7,6 @@ import express, { Request, Response, Router } from "express";
 import { randomUUID } from "node:crypto";
 import { AnyAgent } from "@/agents/types.js";
 import { Logger } from "@/logger/logger.js";
-import { isApiKeyValid } from "@/internals/helpers/auth.js";
 import { SystemMessage, UserMessage, Message } from "@/backend/message.js";
 import { openaiInputToBeeAIMessage } from "./responses_utils.js";
 import {
@@ -28,7 +27,7 @@ import {
   ResponsesStreamPartOutputText,
   ResponsesStreamError,
 } from "./responses_types.js";
-import { REQUEST_BODY_LIMIT } from "./utils.js";
+import { REQUEST_BODY_LIMIT, requireApiKey } from "./utils.js";
 
 const logger = Logger.root.child({
   name: "OpenAI Responses API",
@@ -39,24 +38,20 @@ export class ResponsesAPI {
 
   constructor(
     private readonly modelFactory: (modelId: string) => Promise<AnyAgent>,
-    private readonly apiKey?: string,
+    apiKey?: string,
   ) {
     this.router = express.Router();
-    this.router.use(express.json({ limit: REQUEST_BODY_LIMIT }));
-
-    this.router.post("/responses", this.handler.bind(this));
+    this.router.post(
+      "/responses",
+      requireApiKey(apiKey),
+      express.json({ limit: REQUEST_BODY_LIMIT }),
+      this.handler.bind(this),
+    );
   }
 
   private async handler(req: Request, res: Response) {
     const requestBody = req.body as ResponsesRequestBody;
     logger.debug(`Received request: ${JSON.stringify(requestBody)}`);
-
-    const authHeader = req.headers.authorization;
-    const token = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-    if (!isApiKeyValid(this.apiKey, token, { stripBearerPrefix: true })) {
-      res.status(401).json({ detail: "Missing or invalid API key" });
-      return;
-    }
 
     // Abort the agent run if the client disconnects early. The request emits "close" as soon as its body
     // is read, so only the response tells that the connection is gone.

@@ -6,10 +6,9 @@
 import express, { Request, Response, Router } from "express";
 import { randomUUID } from "node:crypto";
 import { AnyAgent } from "@/agents/types.js";
-import { REQUEST_BODY_LIMIT, transformRequestMessages } from "./utils.js";
+import { REQUEST_BODY_LIMIT, requireApiKey, transformRequestMessages } from "./utils.js";
 import { ChatCompletionRequestBody, ChatCompletionResponse } from "./types.js";
 import { Logger } from "@/logger/logger.js";
-import { isApiKeyValid } from "@/internals/helpers/auth.js";
 
 const logger = Logger.root.child({
   name: "OpenAI API",
@@ -20,24 +19,20 @@ export class ChatCompletionAPI {
 
   constructor(
     private readonly modelFactory: (modelId: string) => Promise<AnyAgent>,
-    private readonly apiKey?: string,
+    apiKey?: string,
   ) {
     this.router = express.Router();
-    this.router.use(express.json({ limit: REQUEST_BODY_LIMIT }));
-
-    this.router.post("/chat/completions", this.handler.bind(this));
+    this.router.post(
+      "/chat/completions",
+      requireApiKey(apiKey),
+      express.json({ limit: REQUEST_BODY_LIMIT }),
+      this.handler.bind(this),
+    );
   }
 
   private async handler(req: Request, res: Response) {
     const requestBody = req.body as ChatCompletionRequestBody;
     logger.debug(`Received request: ${JSON.stringify(requestBody)}`);
-
-    const authHeader = req.headers.authorization;
-    const token = Array.isArray(authHeader) ? authHeader[0] : authHeader;
-    if (!isApiKeyValid(this.apiKey, token, { stripBearerPrefix: true })) {
-      res.status(401).json({ detail: "Missing or invalid API key" });
-      return;
-    }
 
     // Abort the agent run if the client disconnects early. The request emits "close" as soon as its body
     // is read, so only the response tells that the connection is gone.

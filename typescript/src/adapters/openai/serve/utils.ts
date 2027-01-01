@@ -4,6 +4,8 @@
  */
 
 import type { FilePart, ImagePart, TextPart } from "ai";
+import type { RequestHandler } from "express";
+import { isApiKeyValid } from "@/internals/helpers/auth.js";
 import { ChatMessage, ChatMessageContentPart } from "./types.js";
 import {
   Message,
@@ -15,6 +17,17 @@ import {
 
 /** OpenAI clients inline pictures and whole conversations, which do not fit in the 100 KB that Express allows. */
 export const REQUEST_BODY_LIMIT = "50mb";
+
+/** Has to run before the body is parsed, so that a client without a valid key cannot send a large one. */
+export function requireApiKey(apiKey?: string): RequestHandler {
+  return (req, res, next) => {
+    if (isApiKeyValid(apiKey, req.headers.authorization, { stripBearerPrefix: true })) {
+      next();
+    } else {
+      res.status(401).json({ detail: "Missing or invalid API key" });
+    }
+  };
+}
 
 function convertTextPart(part: ChatMessageContentPart): TextPart {
   if (part.type === "text") {
