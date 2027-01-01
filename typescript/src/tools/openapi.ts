@@ -49,6 +49,17 @@ export class OpenAPIToolOutput extends StringToolOutput {
 // OpenAPI ignores header parameters with these names; they come from the tool's configuration.
 const IGNORED_HEADER_PARAMETERS = ["accept", "content-type", "authorization"];
 
+/** Decodes one segment of a `$ref` such as `#/paths/~1users/get` (RFC 6901, section 6). */
+function decodePointerSegment(segment: string): string {
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    // a "%" that does not start an escape sequence is part of the name
+  }
+  return decoded.replaceAll("~1", "/").replaceAll("~0", "~");
+}
+
 export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
   public readonly name: string;
   public readonly description: string;
@@ -62,7 +73,7 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
       if (segment === "#") {
         continue;
       }
-      currentObject = currentObject[segment];
+      currentObject = currentObject[decodePointerSegment(segment)];
     }
     return currentObject;
   }
