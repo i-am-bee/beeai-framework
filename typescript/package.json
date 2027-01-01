@@ -141,7 +141,7 @@
   "dependencies": {
     "@ai-zen/node-fetch-event-source": "^2.1.4",
     "@streamparser/json": "^0.0.22",
-    "ai": "^6.0.77",
+    "ai": "^6.0.308",
     "ajv": "^8.18.0",
     "ajv-formats": "^3.0.1",
     "axios": "^1.16.0",
