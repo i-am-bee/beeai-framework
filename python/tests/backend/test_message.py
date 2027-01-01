@@ -8,6 +8,7 @@ import pytest
 from beeai_framework.backend import (
     AssistantMessage,
     CustomMessage,
+    CustomMessageContent,
     MessageFileContent,
     MessageReasoningContent,
     MessageTextContent,
@@ -94,6 +95,22 @@ def test_custom_message() -> None:
     assert len(content) == 1
     assert content[0].model_dump()["text"] == text
     assert message.role == "custom"
+
+
+@pytest.mark.unit
+def test_custom_message_text() -> None:
+    message = CustomMessage(
+        "developer",
+        [
+            CustomMessageContent(type="text", text="always answer "),
+            CustomMessageContent(type="image_url", image_url={"url": "https://example.com/a.png"}),
+            CustomMessageContent(type="text", text="in French"),
+        ],
+    )
+
+    assert message.text == "always answer in French"
+    assert [part.text for part in message.get_texts()] == ["always answer ", "in French"]
+    assert CustomMessage("developer", "hello").text == "hello"
 
 
 @pytest.mark.unit

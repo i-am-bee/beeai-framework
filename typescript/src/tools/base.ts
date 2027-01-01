@@ -310,7 +310,7 @@ export abstract class Tool<
             },
             config: {
               ...this._createRetryOptions(options?.retryOptions),
-              signal: options?.signal,
+              signal: run.signal,
             },
           }).get();
 
