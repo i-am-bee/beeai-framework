@@ -54,6 +54,35 @@ describe("JSON tool output", () => {
   });
 });
 
+describe("String tool output", () => {
+  test.each([0, -0, false, true, 1, -2, 0.5])("treats scalar %j as a result", async (value) => {
+    // Tools such as Calculator pass non-string values, although the constructor type is string.
+    const output = new StringToolOutput(value as unknown as string);
+    expect(output.isEmpty()).toBe(false);
+    expect(output.getTextContent()).toBe(String(value));
+
+    const restored = await StringToolOutput.fromSerialized<StringToolOutput>(
+      await output.serialize(),
+    );
+    expect(restored.isEmpty()).toBe(false);
+    expect(restored.getTextContent()).toBe(String(value));
+  });
+
+  test.each(["0", "false", " ", "value"])("keeps string %j non-empty", (value) => {
+    const output = new StringToolOutput(value);
+    expect(output.isEmpty()).toBe(false);
+    expect(output.getTextContent()).toBe(value);
+  });
+
+  test("keeps missing and empty values empty", () => {
+    for (const value of [undefined, null, ""]) {
+      const output = new StringToolOutput(value as unknown as string);
+      expect(output.isEmpty()).toBe(true);
+      expect(output.getTextContent()).toBe("");
+    }
+  });
+});
+
 describe("Base Tool", () => {
   beforeEach(() => {
     vi.clearAllTimers();
