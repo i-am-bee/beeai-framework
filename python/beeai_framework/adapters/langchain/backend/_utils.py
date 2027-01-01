@@ -1,6 +1,8 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 import json
+import mimetypes
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage as LCAIMessage
@@ -58,12 +60,18 @@ def to_beeai_message_content(
             )
         )
     elif content.get("type") == "file":
-        file_id = content.get("file_id")
-        file_data = content.get("file_data")
-        format_ = content.get("format")
+        mime_type = content.get("mime_type")
+        data = content.get("base64") or content.get("data")
+        file_id = content.get("file_id") or content.get("url")
+        file_data = f"data:{mime_type};base64,{data}" if mime_type and data else None
         if not (file_id or file_data):
             return None
-        return MessageFileContent(file_id=file_id, file_data=file_data, format=format_)
+        return MessageFileContent(
+            file_id=file_id,
+            file_data=file_data,
+            filename=content.get("filename"),
+            format=mime_type or content.get("format"),
+        )
 
     else:
         return None
@@ -102,7 +110,8 @@ def to_beeai_messages(messages: list[LCBaseMessage]) -> list[AnyMessage]:
                 AssistantMessage(
                     # pyrefly: ignore [bad-argument-type]
                     [
-                        *content,
+                        # An assistant message has no file parts.
+                        *(part for part in content if not isinstance(part, MessageFileContent)),
                         *_to_beeai_tool_calls(message),
                     ],
                     meta,
@@ -129,6 +138,36 @@ def to_beeai_messages(messages: list[LCBaseMessage]) -> list[AnyMessage]:
     return output_messages
 
 
+def _to_mime_type(content: MessageFileContent) -> str:
+    """The format is a MIME type or a short name such as "pdf"."""
+    if content.format and "/" in content.format:
+        return content.format
+    name = f"file.{content.format}" if content.format else content.filename or ""
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def _to_lc_file_content(content: MessageFileContent) -> dict[str, Any]:
+    source = content.file_data or content.file_id or ""
+    payload: dict[str, Any] = {"type": "file"}
+    if re.match(r"https?://", source, re.IGNORECASE):
+        payload |= {"source_type": "url", "url": source}
+        if content.format:
+            payload["mime_type"] = _to_mime_type(content)
+    elif content.file_data:
+        mime_type, data = "", content.file_data
+        if data.startswith("data:") and ";base64," in data:
+            header, data = data[5:].split(";base64,", 1)
+            mime_type = header.split(";", 1)[0]
+        payload |= {"source_type": "base64", "mime_type": mime_type or _to_mime_type(content), "data": data}
+    else:
+        payload["file_id"] = content.file_id
+        if content.format:
+            payload["format"] = content.format
+    if content.filename:
+        payload["filename"] = content.filename
+    return payload
+
+
 def to_lc_message_content(
     content: Any,
 ) -> dict[str, Any] | None:
@@ -141,14 +180,7 @@ def to_lc_message_content(
             return {"type": "image", "source_type": "base64", "mime_type": mime_type, "data": data}
         return {"type": "image", "source_type": "url", "url": url}
     elif isinstance(content, MessageFileContent):
-        payload: dict[str, Any] = {"type": "file"}
-        if content.file_id:
-            payload["file_id"] = content.file_id
-        if content.file_data:
-            payload["file_data"] = content.file_data
-        if content.format:
-            payload["format"] = content.format
-        return payload
+        return _to_lc_file_content(content)
     else:
         return None
 

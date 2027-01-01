@@ -34,6 +34,7 @@ jobs:
       - name: Run ollama
         run: |
           ollama serve &
+          timeout 60 sh -c 'until ollama list >/dev/null 2>&1; do sleep 1; done'
           ollama pull granite4:micro
           ollama pull llama3.1:8b
           ollama pull llama3.1

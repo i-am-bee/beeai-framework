@@ -46,6 +46,20 @@ export class OpenAPIToolOutput extends StringToolOutput {
   }
 }
 
+// OpenAPI ignores header parameters with these names; they come from the tool's configuration.
+const IGNORED_HEADER_PARAMETERS = ["accept", "content-type", "authorization"];
+
+/** Decodes one segment of a `$ref` such as `#/paths/~1users/get` (RFC 6901, section 6). */
+function decodePointerSegment(segment: string): string {
+  let decoded = segment;
+  try {
+    decoded = decodeURIComponent(segment);
+  } catch {
+    // a "%" that does not start an escape sequence is part of the name
+  }
+  return decoded.replaceAll("~1", "/").replaceAll("~0", "~");
+}
+
 export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
   public readonly name: string;
   public readonly description: string;
@@ -59,7 +73,7 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
       if (segment === "#") {
         continue;
       }
-      currentObject = currentObject[segment];
+      currentObject = currentObject[decodePointerSegment(segment)];
     }
     return currentObject;
   }
@@ -79,6 +93,16 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
   }
 
   inputSchema(): SchemaObject {
+    const configuredHeaders = new Headers(this.options.fetchOptions?.headers);
+    // The model does not have to fill in a header that the tool's configuration provides.
+    const isRequiredFromModel = (parameter: any) =>
+      parameter.required === true &&
+      !(
+        parameter.in === "header" &&
+        (IGNORED_HEADER_PARAMETERS.includes(parameter.name.toLowerCase()) ||
+          configuredHeaders.has(parameter.name))
+      );
+
     return {
       type: "object",
       required: ["path", "method"],
@@ -92,8 +116,15 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
             const requestBody = methodSpec.requestBody?.$ref
               ? this.getReferencedObject(methodSpec.requestBody.$ref)
               : methodSpec.requestBody;
+            const bodySchema = requestBody?.content?.["application/json"]?.schema;
             return {
               additionalProperties: false,
+              // Without this, a call that leaves these out is valid and goes out with an unfilled
+              // path or without its body.
+              required: [
+                ...(bodySchema && requestBody.required === true ? ["body"] : []),
+                ...(parameters.some(isRequiredFromModel) ? ["parameters"] : []),
+              ],
               properties: {
                 path: {
                   const: path,
@@ -104,11 +135,7 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
                   const: method,
                   description: methodSpec.summary || methodSpec.description,
                 },
-                ...(requestBody?.content?.["application/json"]?.schema
-                  ? {
-                      body: requestBody.content["application/json"].schema,
-                    }
-                  : {}),
+                ...(bodySchema ? { body: bodySchema } : {}),
                 ...(parameters.length > 0
                   ? {
                       parameters: {
@@ -193,10 +220,7 @@ export class OpenAPITool extends Tool<OpenAPIToolOutput, OpenAPIToolOptions> {
       const location = locations.get(key) ?? (path.includes(placeholder) ? "path" : "query");
       if (location === "header") {
         // These header parameters are ignored by OpenAPI; configured headers take precedence.
-        if (
-          !["accept", "content-type", "authorization"].includes(key.toLowerCase()) &&
-          !headers.has(key)
-        ) {
+        if (!IGNORED_HEADER_PARAMETERS.includes(key.toLowerCase()) && !headers.has(key)) {
           headers.set(key, String(value));
         }
         return;

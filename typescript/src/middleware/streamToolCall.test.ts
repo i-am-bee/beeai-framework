@@ -168,4 +168,37 @@ describe("StreamToolCallMiddleware", () => {
     expect(events.map((event) => event.delta).join("")).toBe("first much longer querysecond query");
     expect(events.at(-1)?.output).toBe("second query");
   });
+
+  it.each([false, true])(
+    "keeps parallel calls of the target tool apart (stream: %s)",
+    async (stream) => {
+      const tool = createTool("FakeSearchTool");
+      const queries = ["find flights to Prague", "book a hotel"];
+      const chunks = queries.flatMap((query, index) => {
+        const args = JSON.stringify({ query });
+        const parts = stream ? (args.match(/.{1,4}/g) ?? []) : [args];
+        return parts.map((part) => toolCall(`c${index}`, tool.name, part));
+      });
+      const model = new SequentialToolModel([chunks]);
+      const middleware = new StreamToolCallMiddleware({ target: tool, key: "query" });
+      const events: StreamToolCallMiddlewareUpdateEvent[] = [];
+      middleware.emitter.on("update", (data) => {
+        events.push(data);
+      });
+
+      try {
+        await model
+          .create({ messages: [new UserMessage("go")], tools: [tool], stream })
+          .middleware(middleware);
+      } finally {
+        middleware.emitter.destroy();
+        model.emitter.destroy();
+      }
+
+      expect(events.map((event) => event.delta).join("")).toBe(queries.join(""));
+      expect(
+        events.map((event) => event.output).filter((output) => queries.includes(output)),
+      ).toEqual(queries);
+    },
+  );
 });

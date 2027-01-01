@@ -59,16 +59,12 @@ class BaseRunner(ABC):
         self._options = options
         self._memory: BaseMemory | None = None
         self._iterations: list[ReActAgentRunIteration] = []
+        # An explicit 0 means no retries. Fall back to 1 only when the setting is unset,
+        # which still covers an empty LiteLLM reply on the first attempt.
+        configured_retries = options.execution.total_max_retries if options.execution else None
         self._failed_attempts_counter: RetryCounter = RetryCounter(
             error_type=AgentError,
-            max_retries=(
-                max(
-                    options.execution.total_max_retries
-                    if options.execution and options.execution.total_max_retries
-                    else 0,
-                    1,  # we need to handle empty results from LiteLLM
-                )
-            ),
+            max_retries=1 if configured_retries is None else configured_retries,
         )
         self._run = run
 

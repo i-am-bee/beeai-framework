@@ -85,7 +85,13 @@ export class StringToolOutput extends ToolOutput {
   }
 
   isEmpty() {
-    return !this.result;
+    // Numbers and booleans are real results: a tool such as Calculator can return 0 or false.
+    // Same guard as JSONToolOutput.isEmpty().
+    const result: unknown = this.result;
+    if (typeof result === "boolean" || (typeof result === "number" && Number.isFinite(result))) {
+      return false;
+    }
+    return !result;
   }
 
   @Cache({
@@ -310,7 +316,7 @@ export abstract class Tool<
             },
             config: {
               ...this._createRetryOptions(options?.retryOptions),
-              signal: options?.signal,
+              signal: run.signal,
             },
           }).get();
 

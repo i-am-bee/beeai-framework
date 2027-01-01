@@ -1,5 +1,6 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
+from asyncio import CancelledError
 from collections.abc import Sequence
 from typing import Any
 
@@ -25,19 +26,22 @@ from beeai_framework.agents.tool_calling.utils import ToolCallChecker, ToolCallC
 from beeai_framework.backend import AnyMessage
 from beeai_framework.backend.chat import ChatModel
 from beeai_framework.backend.message import (
+    AssistantMessage,
     MessageTextContent,
+    ToolMessage,
     UserMessage,
 )
 from beeai_framework.context import RunContext, RunMiddlewareType
 from beeai_framework.emitter import Emitter
+from beeai_framework.errors import AbortError
 from beeai_framework.memory.base_memory import BaseMemory
 from beeai_framework.memory.unconstrained_memory import UnconstrainedMemory
-from beeai_framework.memory.utils import extract_last_tool_exchange
+from beeai_framework.memory.utils import TEMP_MESSAGE_META_KEY, extract_last_tool_exchange, omit_unanswered_tool_calls
 from beeai_framework.runnable import runnable_entry
 from beeai_framework.template import PromptTemplate
 from beeai_framework.tools import AnyTool
 from beeai_framework.utils.dicts import exclude_none
-from beeai_framework.utils.lists import cast_list
+from beeai_framework.utils.lists import cast_list, find_index
 from beeai_framework.utils.models import update_model
 
 RequirementAgentRequirement = Requirement[RequirementAgentRunState]
@@ -196,6 +200,15 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             await runner.add_messages(self.memory.messages)
             await runner.add_messages(new_messages)
             final_state = await runner.run()
+        except (AbortError, CancelledError) as e:
+            # Keep the finished part of the stopped turn, so the next turn knows what was
+            # already done. The abort itself is raised as before.
+            # A run stopped through its abort signal surfaces here as a cancellation of the
+            # run task (the caller still sees the AbortError), while a cancellation from
+            # outside, with the signal intact, is not an abort and saves nothing.
+            if self._save_intermediate_steps and (isinstance(e, AbortError) or RunContext.get().signal.aborted):
+                await self._save_aborted_turn(runner, start=len(self.memory.messages) + len(new_messages))
+            raise
         finally:
             runner.destroy()
 
@@ -210,6 +223,57 @@ class RequirementAgent(BaseAgent[RequirementAgentOutput]):
             output=[final_state.answer],
             output_structured=final_state.result,
             state=final_state,
+        )
+
+    async def _save_aborted_turn(self, runner: RequirementAgentRunner, *, start: int) -> None:
+        """Save the finished part of a stopped turn to the agent's memory.
+
+        The messages from `start` on were created by this run: if no tool call among them has
+        a result, the memory stays as it was. Calls without a result are left out (chat APIs
+        reject them), and a short note at the end says the turn was stopped and names the
+        interrupted call with its arguments, since its effect is unknown.
+        """
+        messages = runner.state.memory.messages
+        if not any(isinstance(message, ToolMessage) for message in messages[start:]):
+            return
+
+        # Only the last step can be unfinished. Look at it alone, as some providers reuse tool call ids.
+        last_step = find_index(
+            messages,
+            lambda message: isinstance(message, AssistantMessage) and bool(message.get_tool_calls()),
+            reverse_traversal=True,
+        )
+        while last_step > start and isinstance(messages[last_step - 1], AssistantMessage):
+            last_step -= 1  # one response can hold several messages
+        finished, step = messages[:last_step], messages[last_step:]
+        answered = {
+            result.tool_call_id
+            for message in step
+            if isinstance(message, ToolMessage)
+            for result in message.get_tool_results()
+        }
+        # The calls run one by one, so only the first one without a result can have started.
+        interrupted = next(
+            (
+                call
+                for message in step
+                if isinstance(message, AssistantMessage)
+                for call in message.get_tool_calls()
+                if call.id not in answered and call.tool_name != runner.final_answer_name
+            ),
+            None,
+        )
+
+        note = "The run was stopped before this turn was complete."
+        if interrupted:
+            note += (
+                f" The tool call {interrupted.tool_name}({interrupted.args}) was interrupted,"
+                " so it may or may not have taken effect."
+            )
+
+        kept = [*finished, *omit_unanswered_tool_calls(step)]
+        await self.memory.replace(
+            [*(message for message in kept if not message.meta.get(TEMP_MESSAGE_META_KEY)), AssistantMessage(note)]
         )
 
     def _process_input(

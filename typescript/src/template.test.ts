@@ -126,6 +126,100 @@ describe("Prompt Template", () => {
     });
   });
 
+  describe("Serialization", () => {
+    const schema = z.object({ value: z.any() });
+
+    it.each(["{{value}}", "{{{value}}}", "{{&value}}"])("Throws on an object in %s", (template) => {
+      for (const value of [{ a: 1 }, [{ a: 1 }], ["a", { a: 1 }], new Map()]) {
+        for (const escape of [true, false]) {
+          expect(() => new PromptTemplate({ schema, template, escape }).render({ value })).toThrow(
+            ValidationPromptTemplateError,
+          );
+        }
+      }
+    });
+
+    it.each(["{{value}}", "{{{value}}}", "{{#value}}{{.}}{{/value}}"])(
+      "Keeps a text that looks like a serialized object in %s",
+      (template) => {
+        for (const value of [
+          "Why does my page show [object Object]?",
+          "Summarize the [object storage](https://example.com/storage) docs",
+          ["[object Object]"],
+        ]) {
+          expect(new PromptTemplate({ schema, template }).render({ value })).toBe(String(value));
+        }
+      },
+    );
+
+    it("Keeps a template that contains such a text", () => {
+      const template = new PromptTemplate({
+        schema,
+        template: "Never print [object Object]. {{value}}",
+      });
+      expect(template.render({ value: "Hi" })).toBe("Never print [object Object]. Hi");
+    });
+
+    describe("Section functions", () => {
+      const render = (fn: () => any, template = "{{#fn}}text{{/fn}}", value: unknown = null) =>
+        new PromptTemplate({ schema, template, functions: { fn } }).render({ value });
+
+      it.each([
+        ["an object", { a: 1 }],
+        ["a nested object", { a: { b: 1 } }],
+        ["an array of objects", [{ a: 1 }]],
+        ["a nested array of objects", ["a", [{ a: 1 }]]],
+        ["a map", new Map()],
+        ["a promise", Promise.resolve("a")],
+      ])("Throws on %s", (_, result) => {
+        for (const template of [
+          "{{#fn}}{{/fn}}",
+          "{{#value}}{{#fn}}text{{/fn}}{{/value}}",
+          "{{^missing}}{{#fn}}text{{/fn}}{{/missing}}",
+        ]) {
+          expect(() => render(() => () => result, template, [true])).toThrow(
+            ValidationPromptTemplateError,
+          );
+        }
+      });
+
+      it("Throws on an object in a section rendered by another function", () => {
+        const template = new PromptTemplate({
+          schema: z.object({}),
+          template: "{{#trim}}{{#fn}}{{/fn}}{{/trim}}",
+          functions: { trim: PromptTemplate.functions.trim, fn: () => () => ({ a: 1 }) },
+        });
+        expect(() => template.render({})).toThrow(ValidationPromptTemplateError);
+      });
+
+      it.each([
+        ["[object Object]", "[object Object]"],
+        [["[object Object]", "b"], "[object Object],b"],
+        [undefined, ""],
+        [null, ""],
+        [false, "false"],
+        [0, "0"],
+        [42, "42"],
+        [["a", ["b", 1]], "a,b,1"],
+      ])("Keeps %j", (result, expected) => {
+        expect(render(() => () => result)).toBe(expected);
+      });
+
+      it("Preserves the context and calls the function once", () => {
+        const fn = vi.fn(function (this: any) {
+          const outer = this.value;
+          return function (this: any, text: string, render: (value: string) => string) {
+            return `${outer}|${this.value}|${text}|${render(text)}`;
+          };
+        });
+        expect(render(fn, "{{#fn}}<{{value}}>{{/fn}}", "[object Object]")).toBe(
+          "[object Object]|[object Object]|<{{value}}>|<[object Object]>",
+        );
+        expect(fn).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
   describe("Functions", () => {
     it("Trims", () => {
       const template = new PromptTemplate({

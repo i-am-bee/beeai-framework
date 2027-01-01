@@ -5,9 +5,15 @@
 
 // request
 
+export interface ResponsesRequestInputTextContent {
+  // "output_text" is how clients replay earlier assistant output
+  type: "input_text" | "output_text";
+  text: string;
+}
+
 export interface ResponsesRequestInputMessage {
   role: "user" | "assistant" | "system" | "developer";
-  content: string | null;
+  content: string | ResponsesRequestInputTextContent[] | null;
   type: string;
 }
 

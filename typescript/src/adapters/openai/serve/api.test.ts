@@ -4,7 +4,9 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
+import type { AddressInfo } from "node:net";
+import express from "express";
 import { z } from "zod";
 import { ChatCompletionAPI } from "@/adapters/openai/serve/api.js";
 import { ResponsesAPI } from "@/adapters/openai/serve/responses_api.js";
@@ -122,7 +124,7 @@ function createRequirementAgent(): AnyAgent {
 async function stream(api: ChatCompletionAPI | ResponsesAPI, body: object): Promise<string> {
   const req = Object.assign(new EventEmitter(), { body, headers: {} });
   const chunks: string[] = [];
-  const res = {
+  const res = Object.assign(new EventEmitter(), {
     writableEnded: false,
     destroyed: false,
     setHeader: () => res,
@@ -132,7 +134,7 @@ async function stream(api: ChatCompletionAPI | ResponsesAPI, body: object): Prom
     end: () => {
       res.writableEnded = true;
     },
-  };
+  });
   await (api as any).handler(req, res);
   return chunks.join("");
 }
@@ -217,5 +219,143 @@ describe("OpenAI-compatible server streaming", () => {
       .map((event) => JSON.parse(event.split("\ndata: ")[1]).delta);
 
     expect(deltas).toEqual(["requirement done"]);
+  });
+});
+
+describe("OpenAI-compatible server disconnects", () => {
+  /** Waits for the abort signal, and gives up after a while so that a failing test ends. */
+  class SlowModel extends ScriptedModel {
+    readonly progress = new EventEmitter();
+    async _create(_input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+      this.progress.emit("started");
+      await Promise.race([
+        once(ctx.signal, "abort"),
+        new Promise((resolve) => setTimeout(resolve, 1000)),
+      ]);
+      this.progress.emit("finished", ctx.signal.aborted);
+      return new ChatModelOutput([new AssistantMessage("too late")]);
+    }
+  }
+
+  it.each([
+    { API: ChatCompletionAPI, path: "/chat/completions", stream: true },
+    { API: ChatCompletionAPI, path: "/chat/completions", stream: false },
+    { API: ResponsesAPI, path: "/responses", stream: true },
+    { API: ResponsesAPI, path: "/responses", stream: false },
+  ])("aborts the agent run ($path, stream: $stream)", async ({ API, path, stream }) => {
+    const model = new SlowModel();
+    const started = once(model.progress, "started");
+    const finished = once(model.progress, "finished");
+    const agent = new RequirementAgent({
+      llm: model,
+      memory: new UnconstrainedMemory(),
+      tools: [],
+    });
+    vi.spyOn(agent, "clone").mockResolvedValue(agent);
+
+    const server = express()
+      .use(new API(async () => agent as unknown as AnyAgent).router)
+      .listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const client = new AbortController();
+      const request = fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "agent",
+          stream,
+          messages: [{ role: "user", content: "hi" }],
+          input: "hi",
+        }),
+        signal: client.signal,
+      }).then((response) => response.text());
+
+      await started;
+      client.abort();
+      await expect(request).rejects.toThrow();
+      expect(await finished).toEqual([true]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe("OpenAI-compatible server input", () => {
+  class RecordingModel extends ScriptedModel {
+    readonly inputs: ChatModelInput[] = [];
+    async _create(input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+      this.inputs.push(input);
+      return super._create(input, ctx);
+    }
+  }
+
+  async function sendInput(input: unknown) {
+    const model = new RecordingModel([{ toolName: "final_answer", input: { response: "Ada" } }]);
+    const agent = new RequirementAgent({
+      llm: model,
+      memory: new UnconstrainedMemory(),
+      tools: [],
+    });
+    vi.spyOn(agent, "clone").mockResolvedValue(agent);
+    const server = express()
+      .use(new ResponsesAPI(async () => agent as unknown as AnyAgent).router)
+      .listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const response = await fetch(`http://127.0.0.1:${port}/responses`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "agent", input }),
+      });
+      return { response, body: await response.json(), messages: model.inputs[0]?.messages ?? [] };
+    } finally {
+      server.close();
+    }
+  }
+
+  it("passes content parts to the model as text (responses)", async () => {
+    const { response, messages } = await sendInput([
+      { role: "developer", content: [{ type: "input_text", text: "Be brief." }] },
+      {
+        role: "user",
+        content: [
+          { type: "input_text", text: "My name is Ada." },
+          { type: "input_text", text: "Hello!" },
+        ],
+      },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Hello Ada!", annotations: [] }],
+      },
+      { role: "user", content: "What is my name?" },
+    ]);
+
+    expect(response.status).toBe(200);
+    expect(messages.slice(-3).map(({ role, content }) => ({ role, content }))).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "My name is Ada." },
+          { type: "text", text: "Hello!" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Hello Ada!" }] },
+      { role: "user", content: [{ type: "text", text: "What is my name?" }] },
+    ]);
+    expect(messages.some((msg) => msg.role === "system" && msg.text.includes("Be brief."))).toBe(
+      true,
+    );
+  });
+
+  it("names a content part it does not support (responses)", async () => {
+    const { response, body } = await sendInput([
+      { role: "user", content: [{ type: "input_file", file_id: "file-1" }] },
+    ]);
+
+    expect(response.status).toBe(500);
+    expect(body.error).toContain("Unsupported content type: input_file");
   });
 });

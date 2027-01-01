@@ -83,6 +83,14 @@ class RequirementAgentRunner:
         max_retries = max(max_retries_per_iteration, max_retries)
         self._global_error_counter = RetryCounter(error_type=AgentError, max_retries=max_retries)
 
+    @property
+    def state(self) -> RequirementAgentRunState:
+        return self._state
+
+    @property
+    def final_answer_name(self) -> str:
+        return self._reasoner.final_answer.name
+
     def _increment_iteration(self) -> None:
         self._state.iteration += 1
 
@@ -260,8 +268,26 @@ class RequirementAgentRunner:
         The model wrote a final answer in the same message before it saw what the other calls did. The answer
         goes last, and it is refused if one of them failed or was denied, since it may report that call as done.
         """
+        # Save each result as soon as it exists, so a run that is stopped during a later
+        # call of the same message still holds the finished ones (see RequirementAgent.run).
+        # The calls run out of order (the final answer goes last), but their results are
+        # inserted in the order of the calls in the message, as they were when they were
+        # saved together at the end of the step.
+        base = len(self._state.memory.messages)
+        inserted: dict[int, int] = {}
+
+        async def save_results(index: int, results: list[ToolMessage]) -> None:
+            position = base + sum(count for other, count in inserted.items() if other < index)
+            for result in results:
+                await self._state.memory.add(result, position)
+                position += 1
+            inserted[index] = len(results)
+
         if len(tool_calls) <= 1:
-            return await self._invoke_tool_calls(request.allowed_tools, tool_calls)
+            results = await self._invoke_tool_calls(request.allowed_tools, tool_calls)
+            if results:
+                await save_results(0, results)
+            return results
 
         def is_final_answer(tool_call: MessageToolCallContent) -> bool:
             return tool_call.tool_name == request.final_answer.name
@@ -275,10 +301,13 @@ class RequirementAgentRunner:
                 step.error is not None or isinstance(step.output, ToolCallDeniedOutput)
                 for step in self._state.steps[first_step:]
             ):
-                refused = MessageToolResultContent(
-                    tool_name=tool_call.tool_name, tool_call_id=tool_call.id, result=FINAL_ANSWER_REFUSED
+                refused = ToolMessage(
+                    MessageToolResultContent(
+                        tool_name=tool_call.tool_name, tool_call_id=tool_call.id, result=FINAL_ANSWER_REFUSED
+                    )
                 )
-                tool_results[index] = [ToolMessage(refused)]
+                tool_results[index] = [refused]
+                await save_results(index, tool_results[index])
                 continue
 
             if tool_results:
@@ -288,6 +317,7 @@ class RequirementAgentRunner:
                 ).allowed_tools
                 allowed_tools = [tool for tool in request.allowed_tools if tool in still_allowed]
             tool_results[index] = await self._invoke_tool_calls(allowed_tools, [tool_call])
+            await save_results(index, tool_results[index])
         return [result for index in sorted(tool_results) for result in tool_results[index]]
 
     async def add_messages(self, messages: list[AnyMessage]) -> None:
@@ -371,9 +401,11 @@ class RequirementAgentRunner:
                 )
                 return await self._run(updated_request)
 
-        tool_results = await self._invoke_tool_calls_in_order(request, tool_calls)
+        # Save the model's message before running its calls, and each result as it arrives
+        # (in _invoke_tool_calls_in_order), so the state always holds the finished part of the turn.
+        await self._state.memory.add_many(response.output)
+        await self._invoke_tool_calls_in_order(request, tool_calls)
 
-        await self._state.memory.add_many([*response.output, *tool_results])
         await delete_messages_by_meta_key(self._state.memory, key=TEMP_MESSAGE_META_KEY, value=True)
 
         return response

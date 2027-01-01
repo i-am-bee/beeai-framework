@@ -5,7 +5,7 @@
 
 import { FrameworkError, ValueError } from "@/errors.js";
 import { ObjectLike, PlainObject } from "@/internals/types.js";
-import { clone, identity, isPlainObject, pickBy } from "remeda";
+import { clone, isPlainObject, pickBy } from "remeda";
 import Mustache from "mustache";
 import { Serializable } from "@/internals/serializable.js";
 import { z, ZodType } from "zod";
@@ -58,6 +58,11 @@ export class PromptTemplateError<T extends ZodType> extends FrameworkError {
 }
 
 export class ValidationPromptTemplateError<T extends ZodType> extends PromptTemplateError<T> {}
+
+const isIncorrectlySerialized = (value: unknown): boolean =>
+  Array.isArray(value)
+    ? value.some(isIncorrectlySerialized)
+    : typeof value !== "string" && /^\[object .+]$/.test(String(value));
 
 export class PromptTemplate<T extends ZodType> extends Serializable {
   protected config: Required<PromptTemplateInput<T>>;
@@ -151,27 +156,57 @@ export class PromptTemplate<T extends ZodType> extends Serializable {
       ...updatedInput,
     };
 
-    const output = Mustache.render(
+    // Check the inserted values, not the output: a text may legitimately contain "[object ...]".
+    const assertSerialized = (value: unknown) => {
+      if (isIncorrectlySerialized(value)) {
+        throw new ValidationPromptTemplateError(
+          "Rendered template contains incorrectly serialized value!",
+          this,
+          { value },
+        );
+      }
+    };
+
+    const writer = new Mustache.Writer();
+    const unescapedValue = writer.unescapedValue.bind(writer);
+    writer.unescapedValue = (token, context) => {
+      const value = unescapedValue(token, context);
+      assertSerialized(value);
+      return value;
+    };
+
+    // Mustache stringifies the result of a section function itself, so check it before that.
+    const renderSection = writer.renderSection.bind(writer);
+    writer.renderSection = (token, context, ...rest) => {
+      const lookup = context.lookup;
+      // Applies only to the lookup of the section itself, not to the tags inside of it.
+      context.lookup = (name) => {
+        context.lookup = lookup;
+        const value = context.lookup(name);
+        if (typeof value !== "function") {
+          return value;
+        }
+        return (...args: unknown[]) => {
+          const result = value.apply(context.view, args);
+          assertSerialized(result);
+          return result;
+        };
+      };
+      return renderSection(token, context, ...rest);
+    };
+
+    const output = writer.render(
       this.config.template,
       view,
       {},
       {
         tags: this.config.customTags,
-        ...(!this.config.escape && {
-          escape: identity(),
-        }),
+        escape: (value) => {
+          assertSerialized(value);
+          return this.config.escape ? Mustache.escape(value) : value;
+        },
       },
     );
-
-    if (output.match(/\[object (.+)]/)) {
-      throw new ValidationPromptTemplateError(
-        "Rendered template contains incorrectly serialized value!",
-        this,
-        {
-          output,
-        },
-      );
-    }
 
     return output;
   }

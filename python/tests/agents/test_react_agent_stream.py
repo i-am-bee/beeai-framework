@@ -3,6 +3,7 @@
 
 import pytest
 
+from beeai_framework.agents import AgentError
 from beeai_framework.agents.react import ReActAgent, ReActAgentUpdateEvent
 from beeai_framework.backend import AssistantMessage
 from beeai_framework.emitter import Emitter, EventMeta
@@ -91,6 +92,33 @@ async def test_incomplete_response_exhausts_retries(stream: bool) -> None:
 
     assert exc.value.reason == LinePrefixParserError.Reason.NotEndNode
     assert model.call_count == 2
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_zero_total_max_retries_stops_on_first_parse_error(stream: bool) -> None:
+    model = ScriptedChatModel([[AssistantMessage("Thought: unfinished")]], repeat_last=True)
+    agent = ReActAgent(llm=model, memory=UnconstrainedMemory(), tools=[], stream=stream)
+
+    with pytest.raises(AgentError, match="Maximal amount of global retries"):
+        await agent.run("hi", total_max_retries=0, max_retries_per_step=1)
+
+    assert model.call_count == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_zero_max_retries_per_step_stops_on_first_parse_error(stream: bool) -> None:
+    model = ScriptedChatModel([[AssistantMessage("Thought: unfinished")]], repeat_last=True)
+    agent = ReActAgent(llm=model, memory=UnconstrainedMemory(), tools=[], stream=stream)
+
+    with pytest.raises(LinePrefixParserError) as exc:
+        await agent.run("hi", max_retries_per_step=0)
+
+    assert exc.value.reason == LinePrefixParserError.Reason.NotEndNode
+    assert model.call_count == 1
 
 
 @pytest.mark.unit

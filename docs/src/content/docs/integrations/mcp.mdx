@@ -146,6 +146,18 @@ Key benefits
 
 <Tip>You can also register agents, chat models, or any other runnable.</Tip>
 
+### Tool approval (Python)
+
+When a served agent uses `AskPermissionRequirement` with its default handler, the server asks the
+MCP client with an [elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
+request and not its own console. The request carries the name of the tool and the proposed input.
+The tool runs only if the client accepts. If the client declines or cancels, the agent continues without it.
+Calls of `io_read` and `io_confirm` in a served tool or runnable reach the client in the same way.
+An explicit `handler` of the requirement still takes precedence.
+
+The call fails with an error, and the tool is not executed, if the client does not support elicitation
+or if the connection can't carry a request from the server to the client (e.g. `stateless_http`).
+
 ### Configuration
 
 The MCP Server Adapter uses the `MCPServerConfig` class to configure the MCP server:

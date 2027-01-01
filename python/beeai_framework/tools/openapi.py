@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from typing import Any, Self, Union
-from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 from pydantic import BaseModel, Field, InstanceOf, RootModel
@@ -32,6 +32,37 @@ def _parameter_description(parameter: dict[str, Any]) -> str:
 _IGNORED_HEADER_PARAMETERS = ("accept", "content-type", "authorization")
 
 _COMPONENT_SCHEMAS_PREFIX = "#/components/schemas/"
+
+
+def _decode_json_pointer_segment(segment: str) -> str:
+    """Decode a URI-fragment JSON Pointer token per RFC 6901 Section 6."""
+    return unquote(segment).replace("~1", "/").replace("~0", "~")
+
+
+def _resolve_json_pointer(document: dict[str, Any], ref_path: str) -> Any:
+    """Resolve an internal JSON Pointer `$ref` against `document`."""
+    pointer = ref_path[1:] if ref_path.startswith("#") else ref_path
+    if not pointer:
+        return document
+    if not pointer.startswith("/"):
+        return None
+    current: Any = document
+    for raw_segment in pointer.split("/")[1:]:
+        segment = _decode_json_pointer_segment(raw_segment)
+        if isinstance(current, dict) and segment in current:
+            current = current[segment]
+        elif isinstance(current, list):
+            try:
+                index = int(segment)
+            except ValueError:
+                return None
+            if 0 <= index < len(current):
+                current = current[index]
+            else:
+                return None
+        else:
+            return None
+    return current
 
 
 def _component_schema_refs_to_defs(node: Any) -> Any:
@@ -172,10 +203,7 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
 
         def resolve(parameter: Any) -> dict[str, Any]:
             if isinstance(parameter, dict) and "$ref" in parameter:
-                resolved: Any = self.open_api_schema
-                for segment in parameter["$ref"].split("/"):
-                    if segment != "#":
-                        resolved = resolved.get(segment) if isinstance(resolved, dict) else None
+                resolved = _resolve_json_pointer(self.open_api_schema, parameter["$ref"])
                 return resolved if isinstance(resolved, dict) else {}
             return parameter if isinstance(parameter, dict) else {}
 
@@ -190,11 +218,7 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
         """The operation's Request Body Object, following a `$ref` such as `#/components/requestBodies/Pet`."""
         request_body: Any = method_spec.get("requestBody") or {}
         if isinstance(request_body, dict) and "$ref" in request_body:
-            resolved: Any = self.open_api_schema
-            for segment in request_body["$ref"].split("/"):
-                if segment != "#":
-                    resolved = resolved.get(segment) if isinstance(resolved, dict) else None
-            request_body = resolved
+            request_body = _resolve_json_pointer(self.open_api_schema, request_body["$ref"])
         return request_body if isinstance(request_body, dict) else {}
 
     def _create_emitter(self) -> Emitter:
@@ -215,14 +239,8 @@ class OpenAPITool(Tool[BaseModel, ToolRunOptions, OpenAPIToolOutput]):
     @property
     def input_schema(self) -> type[BaseModel]:
         def get_referenced_object(json: dict[str, Any], ref_path: str) -> dict[str, Any]:
-            path_segments = ref_path.split("/")
-            current_object = json
-            for segment in path_segments:
-                if segment == "#":
-                    continue
-                current_object = current_object[segment]
-
-            if current_object is None:
+            current_object = _resolve_json_pointer(json, ref_path)
+            if not isinstance(current_object, dict):
                 raise ValueError(f"Reference {ref_path} not found in OpenAPI schema.")
 
             return current_object
