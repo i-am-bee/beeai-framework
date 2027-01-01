@@ -386,6 +386,7 @@ class A2AAgent(BaseAgent[A2AAgentOutput]):
         )
         # the constructor and the memory setter only accept an empty memory, the clone keeps the history
         cloned._memory = await self.memory.clone()
+        cloned.middlewares.extend(self.middlewares)
         cloned.emitter = await self.emitter.clone()
         return cloned
 

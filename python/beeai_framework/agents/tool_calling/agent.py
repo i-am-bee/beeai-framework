@@ -361,6 +361,7 @@ class ToolCallingAgent(BaseAgent[ToolCallingAgentOutput]):
             meta=self._meta,
             final_answer_as_tool=self._final_answer_as_tool,
         )
+        cloned.middlewares.extend(self.middlewares)
         cloned.emitter = await self.emitter.clone()
         return cloned
 
