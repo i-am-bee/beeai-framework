@@ -218,6 +218,59 @@ describe("OpenAPI Tool", () => {
     }
   });
 
+  it("resolves references with escaped names", async () => {
+    const schema = {
+      openapi: "3.0.0",
+      info: { title: "Users", version: "1.0.0" },
+      servers: [{ url: "https://example.com" }],
+      components: {
+        parameters: {
+          "x/tenant": {
+            name: "X-Tenant",
+            in: "header",
+            required: true,
+            schema: { type: "string" },
+          },
+          "tilde~1key": { name: "filter", in: "query", schema: { type: "string" } },
+          "100%": { name: "share", in: "query", schema: { type: "string" } },
+        },
+        requestBodies: {
+          "User Payload/v1": {
+            required: true,
+            content: { "application/json": { schema: { type: "object" } } },
+          },
+        },
+      },
+      paths: {
+        "/users": {
+          post: {
+            parameters: [
+              { $ref: "#/components/parameters/x~1tenant" },
+              { $ref: "#/components/parameters/tilde~01key" },
+              { $ref: "#/components/parameters/100%" },
+            ],
+            requestBody: { $ref: "#/components/requestBodies/User%20Payload%7E1v1" },
+          },
+        },
+      },
+    };
+    const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    onTestFinished(() => void vi.unstubAllGlobals());
+
+    await new OpenAPITool({ openApiSchema: JSON.stringify(schema) }).run({
+      path: "/users",
+      method: "post",
+      parameters: { "X-Tenant": "acme", "filter": "active", "share": "50" },
+      body: { name: "Ada" },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("https://example.com/users?filter=active&share=50");
+    expect(new Headers(init?.headers).get("X-Tenant")).toBe("acme");
+    expect(init?.body).toBe(JSON.stringify({ name: "Ada" }));
+  });
+
   describe("path parameters", () => {
     const operation = (type: string) => ({
       get: { parameters: [{ name: "id", in: "path", required: true, schema: { type } }] },

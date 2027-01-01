@@ -281,6 +281,85 @@ describe("OpenAI-compatible server disconnects", () => {
   });
 });
 
+describe("OpenAI-compatible server input", () => {
+  class RecordingModel extends ScriptedModel {
+    readonly inputs: ChatModelInput[] = [];
+    async _create(input: ChatModelInput, ctx: GetRunContext<typeof this>) {
+      this.inputs.push(input);
+      return super._create(input, ctx);
+    }
+  }
+
+  async function sendInput(input: unknown) {
+    const model = new RecordingModel([{ toolName: "final_answer", input: { response: "Ada" } }]);
+    const agent = new RequirementAgent({
+      llm: model,
+      memory: new UnconstrainedMemory(),
+      tools: [],
+    });
+    vi.spyOn(agent, "clone").mockResolvedValue(agent);
+    const server = express()
+      .use(new ResponsesAPI(async () => agent as unknown as AnyAgent).router)
+      .listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const response = await fetch(`http://127.0.0.1:${port}/responses`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "agent", input }),
+      });
+      return { response, body: await response.json(), messages: model.inputs[0]?.messages ?? [] };
+    } finally {
+      server.close();
+    }
+  }
+
+  it("passes content parts to the model as text (responses)", async () => {
+    const { response, messages } = await sendInput([
+      { role: "developer", content: [{ type: "input_text", text: "Be brief." }] },
+      {
+        role: "user",
+        content: [
+          { type: "input_text", text: "My name is Ada." },
+          { type: "input_text", text: "Hello!" },
+        ],
+      },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Hello Ada!", annotations: [] }],
+      },
+      { role: "user", content: "What is my name?" },
+    ]);
+
+    expect(response.status).toBe(200);
+    expect(messages.slice(-3).map(({ role, content }) => ({ role, content }))).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "My name is Ada." },
+          { type: "text", text: "Hello!" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "Hello Ada!" }] },
+      { role: "user", content: [{ type: "text", text: "What is my name?" }] },
+    ]);
+    expect(messages.some((msg) => msg.role === "system" && msg.text.includes("Be brief."))).toBe(
+      true,
+    );
+  });
+
+  it("names a content part it does not support (responses)", async () => {
+    const { response, body } = await sendInput([
+      { role: "user", content: [{ type: "input_file", file_id: "file-1" }] },
+    ]);
+
+    expect(response.status).toBe(500);
+    expect(body.error).toContain("Unsupported content type: input_file");
+  });
+});
+
 describe("OpenAI-compatible server requests", () => {
   const PNG =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

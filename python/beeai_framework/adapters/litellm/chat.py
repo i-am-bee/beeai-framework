@@ -541,6 +541,8 @@ class LiteLLMChatModel(ChatModel, ABC):
             fix_invalid_tool_calls=self.fix_invalid_tool_calls,
             retry_on_empty_response=self.retry_on_empty_response,
             allow_prompt_caching=self.allow_prompt_caching,
+            # The OpenAI and Ollama adapters pick the LiteLLM provider from it.
+            text_completion=self._litellm_provider_id == "text-completion-openai",
             **self._settings,
         )
         return cloned

@@ -109,6 +109,20 @@ async def test_zero_total_max_retries_stops_on_first_parse_error(stream: bool) -
 
 @pytest.mark.unit
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_zero_max_retries_per_step_stops_on_first_parse_error(stream: bool) -> None:
+    model = ScriptedChatModel([[AssistantMessage("Thought: unfinished")]], repeat_last=True)
+    agent = ReActAgent(llm=model, memory=UnconstrainedMemory(), tools=[], stream=stream)
+
+    with pytest.raises(LinePrefixParserError) as exc:
+        await agent.run("hi", max_retries_per_step=0)
+
+    assert exc.value.reason == LinePrefixParserError.Reason.NotEndNode
+    assert model.call_count == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
 async def test_streaming_is_enabled_by_default() -> None:
     model = ScriptedChatModel([[AssistantMessage("Final Answer: ok")]])
     agent = ReActAgent(llm=model, memory=UnconstrainedMemory(), tools=[])

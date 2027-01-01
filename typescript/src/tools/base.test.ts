@@ -23,6 +23,7 @@ import { SlidingCache } from "@/cache/slidingCache.js";
 import { Serializer } from "@/serializer/serializer.js";
 import { verifyDeserialization } from "@tests/e2e/utils.js";
 import { Emitter } from "@/emitter/emitter.js";
+import { RunContext } from "@/context.js";
 
 describe("JSON tool output", () => {
   test.each([0, -0, false, true, 1, -2, 0.5])(
@@ -49,6 +50,35 @@ describe("JSON tool output", () => {
       const output = new JSONToolOutput(value);
       expect(output.isEmpty()).toBe(true);
       expect(() => output.getTextContent()).toThrow(TypeError);
+    }
+  });
+});
+
+describe("String tool output", () => {
+  test.each([0, -0, false, true, 1, -2, 0.5])("treats scalar %j as a result", async (value) => {
+    // Tools such as Calculator pass non-string values, although the constructor type is string.
+    const output = new StringToolOutput(value as unknown as string);
+    expect(output.isEmpty()).toBe(false);
+    expect(output.getTextContent()).toBe(String(value));
+
+    const restored = await StringToolOutput.fromSerialized<StringToolOutput>(
+      await output.serialize(),
+    );
+    expect(restored.isEmpty()).toBe(false);
+    expect(restored.getTextContent()).toBe(String(value));
+  });
+
+  test.each(["0", "false", " ", "value"])("keeps string %j non-empty", (value) => {
+    const output = new StringToolOutput(value);
+    expect(output.isEmpty()).toBe(false);
+    expect(output.getTextContent()).toBe(value);
+  });
+
+  test("keeps missing and empty values empty", () => {
+    for (const value of [undefined, null, ""]) {
+      const output = new StringToolOutput(value as unknown as string);
+      expect(output.isEmpty()).toBe(true);
+      expect(output.getTextContent()).toBe("");
     }
   });
 });
@@ -252,6 +282,45 @@ describe("Base Tool", () => {
       expect((e as ToolError).errors[0]).toBe(abortError);
     }
     expect(handler).toBeCalledTimes(2);
+  });
+
+  it("Stops retries when a parent run is aborted", async () => {
+    vi.useRealTimers();
+
+    const handler = vi.fn(async () => {
+      throw new Error("transient");
+    });
+    const tool = createDummyTool(
+      {
+        retryOptions: {
+          maxRetries: 3,
+          factor: 1,
+        },
+      },
+      handler,
+    );
+
+    const parent = {
+      emitter: Emitter.root.child({
+        namespace: ["agent", "parent"],
+        creator: {},
+      }),
+    };
+    const controller = new AbortController();
+    const run = RunContext.enter(parent, { params: {}, signal: controller.signal }, async () =>
+      tool.run({ query: "Hello!" }),
+    );
+    const pending = run.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1));
+    controller.abort(new Error("stop"));
+    await expect(run).rejects.toThrow();
+    await pending;
+    await setTimeout(1500);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   interface CacheTestInput {

@@ -384,6 +384,15 @@ class CustomMessage(Message[CustomMessageContent]):
         if not self.role:
             raise ValueError("Role must be specified!")
 
+    def get_texts(self) -> list[MessageTextContent]:
+        # The parts are CustomMessageContent, so the base class finds no MessageTextContent among them.
+        parts = [c.model_dump() for c in self.content]
+        return [
+            MessageTextContent(text=p["text"])
+            for p in parts
+            if p.get("type") == "text" and isinstance(p.get("text"), str)
+        ]
+
 
 AnyMessage: TypeAlias = Message[Any]
 

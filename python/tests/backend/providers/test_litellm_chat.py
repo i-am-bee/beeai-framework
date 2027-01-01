@@ -31,6 +31,7 @@ from beeai_framework.adapters.litellm.chat import (
     LiteLLMChatModel,
     _parse_timeout_env,
 )
+from beeai_framework.adapters.ollama.backend.chat import OllamaChatModel
 from beeai_framework.adapters.openai.backend.chat import OpenAIChatModel
 from beeai_framework.adapters.vertexai.backend.chat import VertexAIChatModel
 from beeai_framework.backend.constants import ProviderName
@@ -821,6 +822,32 @@ class TestCloneToolChoiceSupport:
             await cloned.run([UserMessage("hi")], tools=[self._tool()], tool_choice="required")
 
         assert captured.get("tool_choice") != "required"
+
+
+class TestCloneTextCompletion:
+    """A model created with `text_completion=True` must not switch to the chat completions API when cloned."""
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("model_cls", [OpenAIChatModel, OllamaChatModel])
+    @pytest.mark.parametrize("text_completion", [True, False])
+    async def test_clone_keeps_text_completion(
+        self,
+        model_cls: type[OpenAIChatModel | OllamaChatModel],
+        text_completion: bool,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        captured: dict[str, Any] = {}
+        monkeypatch.setattr(
+            "beeai_framework.adapters.litellm.chat.acompletion", TestStopSequences._capturing_acompletion(captured)
+        )
+        model = model_cls("my-model", api_key="test", text_completion=text_completion)
+
+        cloned = await model.clone()
+        await cloned.run([UserMessage("hi")])
+
+        provider = "text-completion-openai" if text_completion else "openai"
+        assert captured["model"] == f"{provider}/my-model"
 
 
 class TestClaudeOnCloudProvidersImplicitTemperature:
