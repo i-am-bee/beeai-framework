@@ -875,3 +875,110 @@ def test_required_headers_from_the_configuration_are_not_asked_from_the_model(na
     tool = OpenAPITool(schema, headers={"x-tenant": "mine"})
 
     assert ("parameters" in tool.input_schema.model_json_schema().get("required", [])) is required
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_openapi_resolves_escaped_and_percent_encoded_json_pointer_refs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """RFC 6901 JSON Pointer $refs with ~1, ~0, ~01, and URI percent-encoding
+    must resolve in input_schema, _parameter_locations, and _request_body."""
+    schema: dict[str, Any] = {
+        "openapi": "3.0.0",
+        "info": {"title": "Pointer Demo", "version": "1.0"},
+        "servers": [{"url": "https://example.invalid"}],
+        "components": {
+            "parameters": {
+                "x/header": {
+                    "name": "X-Tenant",
+                    "in": "header",
+                    "required": True,
+                    "schema": {"type": "string"},
+                },
+                "tilde~1key": {
+                    "name": "filter",
+                    "in": "query",
+                    "required": False,
+                    "schema": {"type": "string"},
+                },
+            },
+            "requestBodies": {
+                "User Payload/v1": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {"name": {"type": "string"}},
+                                "required": ["name"],
+                            }
+                        }
+                    },
+                }
+            },
+        },
+        "paths": {
+            "/users": {
+                "post": {
+                    "operationId": "createUser",
+                    "parameters": [
+                        {"$ref": "#/components/parameters/x~1header"},
+                        {"$ref": "#/components/parameters/tilde~01key"},
+                    ],
+                    "requestBody": {
+                        "$ref": "#/components/requestBodies/User%20Payload%7E1v1",
+                    },
+                    "responses": {"200": {"description": "ok"}},
+                }
+            }
+        },
+    }
+
+    tool = OpenAPITool(open_api_schema=schema, name="pointer_demo")
+    # input_schema must resolve escaped/percent-encoded parameter and requestBody $refs
+    model = tool.input_schema
+    json_schema = model.model_json_schema()
+    assert "parameters" in model.model_fields
+    assert "body" in model.model_fields
+    param_props = json_schema["properties"]["parameters"]["properties"]
+    assert "X-Tenant" in param_props
+    assert "filter" in param_props
+
+    # _parameter_locations must resolve escaped parameter $refs to their declared 'in'
+    assert tool._parameter_locations("/users", "post") == {
+        "X-Tenant": "header",
+        "filter": "query",
+    }
+
+    # _request_body must resolve percent-encoded + ~1 requestBody $refs
+    resolved_body = tool._request_body(schema["paths"]["/users"]["post"])
+    assert "application/json" in resolved_body.get("content", {})
+
+    # End-to-end _run must route X-Tenant to headers, filter to query, and JSON body to content
+    captured: dict[str, Any] = {}
+
+    async def fake_request(
+        self: httpx.AsyncClient,
+        method: str,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json: Any = None,
+        data: Any = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        captured["method"] = method
+        captured["url"] = url
+        captured["headers"] = headers or {}
+        captured["json"] = json
+        captured["data"] = data
+        return httpx.Response(200, text="created")
+
+    monkeypatch.setattr(httpx.AsyncClient, "request", fake_request)
+    output = await tool.run({"parameters": {"X-Tenant": "acme", "filter": "active"}, "body": {"name": "Ada"}})
+    assert output.status == 200
+    assert captured["headers"].get("X-Tenant") == "acme"
+    assert parse_qs(httpx.URL(captured["url"]).query.decode()) == {"filter": ["active"]}
+    assert captured["json"] == {"name": "Ada"}
+    assert captured["data"] is None
