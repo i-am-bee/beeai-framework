@@ -249,6 +249,18 @@ async def test_run_recovers_when_the_server_lost_the_task(streaming: bool) -> No
         assert response.last_message.text == "Sunny"
 
 
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_run_saves_each_reply_once_when_it_continues_a_task(streaming: bool) -> None:
+    card = make_card(streaming=streaming)
+    agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
+
+    async with serve(card, ask_for_the_city) as client:
+        await agent.run("Weather?", httpx_client=client)
+        await agent.run("Prague", httpx_client=client)
+
+    assert [message.text for message in agent.memory.messages] == ["Weather?", "Which city?", "Prague", "Sunny"]
+
+
 async def test_run_starts_a_new_task_in_another_context() -> None:
     card = make_card(streaming=True)
     agent = A2AAgent(agent_card=card, memory=UnconstrainedMemory())
