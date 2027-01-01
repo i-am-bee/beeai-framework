@@ -4,6 +4,7 @@
  */
 
 import { BaseCache } from "@/cache/base.js";
+import { shallowCopy } from "@/serializer/utils.js";
 
 export class UnconstrainedCache<T> extends BaseCache<T> {
   protected readonly provider = new Map<string, T>();
@@ -39,7 +40,7 @@ export class UnconstrainedCache<T> extends BaseCache<T> {
   createSnapshot() {
     return {
       enabled: this.enabled,
-      provider: this.provider,
+      provider: shallowCopy(this.provider),
     };
   }
 

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { SlidingTaskMap, Task } from "promise-based-task";
+import { SlidingTaskMap, Task, TaskState } from "promise-based-task";
 import { BaseCache } from "@/cache/base.js";
 import { Serializable } from "@/internals/serializable.js";
 
@@ -84,7 +84,18 @@ export class SlidingCache<T> extends BaseCache<T> {
     };
   }
 
-  loadSnapshot(snapshot: ReturnType<typeof this.createSnapshot>) {
-    Object.assign(this, snapshot);
+  loadSnapshot({ provider, ...snapshot }: ReturnType<typeof this.createSnapshot>) {
+    // Copy the entries here and not in createSnapshot, because every copy starts its own ttl timers
+    // and serialization doesn't need them.
+    const copy: typeof provider = new SlidingTaskMap(provider.windowSize, provider.ttl);
+    for (const [key, entry] of provider) {
+      // Removing an entry rejects its pending task, so a pending task can't be shared.
+      const value = entry.unwrap();
+      if (value instanceof Task && value.state === TaskState.PENDING) {
+        continue;
+      }
+      copy.set(key, entry);
+    }
+    Object.assign(this, { ...snapshot, provider: copy });
   }
 }

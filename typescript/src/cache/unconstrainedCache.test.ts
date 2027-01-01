@@ -32,4 +32,18 @@ describe("UnconstrainedCache", () => {
     const deserialized = await UnconstrainedCache.fromSerialized(serialized);
     verifyDeserialization(instance, deserialized);
   });
+
+  it("Keeps the entries of a clone separate", async () => {
+    const original = new UnconstrainedCache<number>();
+    await original.set("1", 1);
+
+    const clone = await original.clone();
+    await expect(clone.get("1")).resolves.toBe(1);
+
+    await clone.set("2", 2);
+    await expect(original.has("2")).resolves.toBe(false);
+
+    await original.clear();
+    await expect(clone.size()).resolves.toBe(2);
+  });
 });
