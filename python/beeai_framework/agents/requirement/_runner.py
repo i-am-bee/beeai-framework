@@ -79,8 +79,10 @@ class RequirementAgentRunner:
         max_retries_per_iteration = 0 if config.max_retries_per_step is None else config.max_retries_per_step
         self._iteration_error_counter = RetryCounter(error_type=AgentError, max_retries=max_retries_per_iteration)
 
-        max_retries = 0 if config.total_max_retries is None else config.total_max_retries
-        max_retries = max(max_retries_per_iteration, max_retries)
+        # an explicit total budgets the whole run, even when it is below the per-step one: the
+        # per-step counter already bounds a single step, so raising the total to it would ignore
+        # what the caller asked for (total_max_retries=0 would still retry three times)
+        max_retries = max_retries_per_iteration if config.total_max_retries is None else config.total_max_retries
         self._global_error_counter = RetryCounter(error_type=AgentError, max_retries=max_retries)
 
     @property
