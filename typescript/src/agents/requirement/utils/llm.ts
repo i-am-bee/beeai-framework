@@ -247,14 +247,14 @@ export async function createSystemMessage(
           .map(async (tool) => ({
             name: tool.name,
             description: tool.description,
-            inputSchema: JSON.stringify(await tool.inputSchema(), null, 2),
+            inputSchema: JSON.stringify(await tool.getInputJsonSchema(), null, 2),
             allowed: String(request.allowedTools.includes(tool)),
             reason: request.reasonByTool.get(tool),
           })),
       ),
       finalAnswerName: request.finalAnswer.name,
       finalAnswerSchema: request.finalAnswer.customSchema
-        ? JSON.stringify(request.finalAnswer.inputSchema, null, 2)
+        ? JSON.stringify(await request.finalAnswer.getInputJsonSchema(), null, 2)
         : undefined,
       finalAnswerInstructions: request.finalAnswer.instructions, // default
       role: undefined, // default

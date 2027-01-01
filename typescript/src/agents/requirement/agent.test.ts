@@ -10,6 +10,7 @@ import { ChatModel, ChatModelInput, ChatModelOutput } from "@/backend/chat.js";
 import { AssistantMessage, ToolMessage } from "@/backend/message.js";
 import { GetRunContext } from "@/context.js";
 import { Emitter } from "@/emitter/emitter.js";
+import { PromptTemplate } from "@/template.js";
 import { Tool, ToolEvents, StringToolOutput } from "@/tools/base.js";
 import { OpenAPITool } from "@/tools/openapi.js";
 import { vi } from "vitest";
@@ -592,5 +593,75 @@ describe("RequirementAgent iterationErrorCounter reset", () => {
       model.destroy();
       tool.emitter.destroy();
     }
+  });
+});
+
+describe("RequirementAgent system prompt", () => {
+  async function systemPrompt(
+    answer: object,
+    run: { expectedOutput?: z.ZodSchema } = {},
+    templates = {},
+  ) {
+    const model = new ScriptedModel();
+    const create = vi.spyOn(model, "_create").mockResolvedValueOnce(
+      new ChatModelOutput([
+        new AssistantMessage([
+          {
+            type: "tool-call",
+            toolCallId: "answer",
+            toolName: "final_answer",
+            input: answer,
+          },
+        ]),
+      ]),
+    );
+    const tool = new BusinessTool();
+    tool.inputSchema = () => z.object({ orderId: z.string() });
+    const agent = new RequirementAgent({ llm: model, tools: [tool], templates });
+    try {
+      await agent.run({ prompt: "hello", ...run });
+      return create.mock.calls[0][0].messages[0].text;
+    } finally {
+      agent.destroy();
+      model.destroy();
+      tool.emitter.destroy();
+    }
+  }
+
+  it("shows the expected output schema", async () => {
+    const prompt = await systemPrompt(
+      { city: "Prague" },
+      { expectedOutput: z.object({ city: z.string().describe("The name of the city") }) },
+    );
+    const [, schema] = prompt.split(/must fulfill the following\.\s+```([^`]+)```/);
+    expect(JSON.parse(schema)).toMatchObject({
+      type: "object",
+      properties: { city: { type: "string", description: "The name of the city" } },
+      required: ["city"],
+    });
+  });
+
+  it("leaves the schema out when there is no expected output", async () => {
+    const prompt = await systemPrompt({ response: "hello" });
+    expect(prompt).not.toContain("The final answer must fulfill the following.");
+  });
+
+  it("gives a custom template the JSON schema of each tool", async () => {
+    const prompt = await systemPrompt(
+      { response: "hello" },
+      {},
+      {
+        system: (template: PromptTemplate<any>) =>
+          template.fork((config) => ({
+            ...config,
+            template: "{{#tools}}{{name}}:{{{inputSchema}}};{{/tools}}",
+          })),
+      },
+    );
+    const [, schema] = prompt.split(/business:([^;]+);/);
+    expect(JSON.parse(schema)).toMatchObject({
+      type: "object",
+      properties: { orderId: { type: "string" } },
+    });
   });
 });
