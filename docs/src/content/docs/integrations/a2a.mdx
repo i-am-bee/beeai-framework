@@ -172,6 +172,34 @@ request served by that registration. Omitted fields and fields set to `None` ret
 agent's own defaults. The configuration is copied during registration, and non-empty
 execution configuration is rejected for other runnable types.
 
+**Tool approval (Python)**
+
+When an agent uses `AskPermissionRequirement` with its default handler, the server asks the
+A2A client and not its own console. The task becomes `input-required`, and its status message
+carries the question with the proposed tool input. The client answers with the next message
+of the same task:
+
+```py
+agent = A2AAgent(url="http://127.0.0.1:9999", memory=UnconstrainedMemory())
+response = await agent.run("Pay the invoice")
+print(response.last_message.text)  # The agent wants to use the pay tool. ... Answer "yes" or "no".
+response = await agent.run("yes")
+```
+
+Only `yes`, `y` and `true` approve the tool, and `no`, `n` and `false` refuse it. After any other
+answer the question is asked again. When several tools need an approval, they are asked one by one.
+Calls of `io_read` and `io_confirm` in a served runnable reach the client in the same way.
+An explicit `handler` of the requirement still takes precedence.
+
+The run waits for the answer in the memory of the server process. If no answer comes within
+`input_timeout` seconds (300 by default, set it with `server.register(agent, input_timeout=...)`),
+the task fails and the tool is not executed. Canceling the task or stopping the server ends the
+wait too. At most `max_pending` runs wait at the same time (128 by default, shared by all clients of
+the server). Above it, a run that needs an answer fails without executing the tool.
+
+After an answer, the task accepts the next message only when it asks again. A message that arrives
+while the run is still working is rejected with an `UnsupportedOperationError`.
+
 **Protocol versions (Python)**
 
 The Python adapter is built on a2a-sdk 1.x. `A2AServer` also serves clients that still

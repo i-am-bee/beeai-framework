@@ -4,7 +4,7 @@
 import asyncio
 import contextlib
 import signal
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Sequence
 from typing import Any, Literal, Self
 
 import uvicorn
@@ -32,6 +32,7 @@ try:
     import grpc
     from a2a.compat.v0_3 import a2a_v0_3_pb2, a2a_v0_3_pb2_grpc
     from a2a.compat.v0_3.grpc_handler import CompatGrpcHandler
+    from a2a.server.context import ServerCallContext
     from a2a.types import a2a_pb2, a2a_pb2_grpc
     from grpc_health.v1 import health, health_pb2, health_pb2_grpc
     from grpc_reflection.v1alpha import reflection
@@ -108,6 +109,56 @@ class A2AServerMetadata(TypedDict, total=False):
     execution: AgentExecutionConfig
     """Run defaults for built-in agents. Fields set to None retain the agent's defaults."""
 
+    input_timeout: float
+    """
+    Seconds a run waits for the client to answer a question (e.g. a tool approval) before it fails. Defaults to 300.
+    """
+
+    max_pending: int
+    """
+    Number of runs that can wait for an answer of a client at the same time. Above it, a run that asks something fails.
+    The limit is shared by all clients. Defaults to 128.
+    """
+
+
+class _RequestHandler(a2a_request_handlers.DefaultRequestHandler):
+    @override
+    async def on_message_send(
+        self, params: a2a_types.SendMessageRequest, context: ServerCallContext
+    ) -> a2a_types.Message | a2a_types.Task:
+        with await self._claim_run(params, context):
+            return await super().on_message_send(params, context)
+
+    @override
+    async def on_message_send_stream(
+        self, params: a2a_types.SendMessageRequest, context: ServerCallContext
+    ) -> AsyncGenerator[a2a_server_events.Event, None]:
+        with await self._claim_run(params, context):
+            async with contextlib.aclosing(super().on_message_send_stream(params, context)) as stream:
+                async for event in stream:
+                    yield event
+
+    async def _claim_run(
+        self, params: a2a_types.SendMessageRequest, context: ServerCallContext
+    ) -> contextlib.AbstractContextManager[None]:
+        # an error raised by the executor would fail the whole task, so a message is rejected before it is queued
+        task_id = params.message.task_id
+        if (
+            task_id
+            and isinstance(self.agent_executor, BaseA2AExecutor)
+            # the store knows who may access the task, the handler itself reports an unknown one
+            and await self.task_store.get(task_id, context)
+        ):
+            return self.agent_executor.claim_run(task_id)
+        return contextlib.nullcontext()
+
+    @override
+    async def aclose(self) -> None:
+        # the handler stops only the active requests, not the runs that wait for an answer of the client
+        if isinstance(self.agent_executor, BaseA2AExecutor):
+            await self.agent_executor.aclose()
+        await super().aclose()
+
 
 class A2AServer(
     Server[
@@ -141,7 +192,7 @@ class A2AServer(
             metadata.get("url", address if self._config.protocol == "grpc" else f"http://{address}"),
         )
 
-        request_handler = a2a_request_handlers.DefaultRequestHandler(
+        request_handler = _RequestHandler(
             agent_executor=executor,
             task_store=metadata.get("task_store", None) or a2a_server_tasks.InMemoryTaskStore(),
             agent_card=executor.agent_card,
@@ -320,6 +371,8 @@ def _react_agent_factory(
         memory_manager=memory_manager,
         send_trajectory=metadata.get("send_trajectory", None) if metadata is not None else None,
         execution=metadata.get("execution", None) if metadata is not None else None,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
+        max_pending=metadata.get("max_pending", None) if metadata is not None else None,
     )
 
 
@@ -336,6 +389,8 @@ def _tool_calling_agent_factory(
         memory_manager=memory_manager,
         send_trajectory=metadata.get("send_trajectory", None) if metadata is not None else None,
         execution=metadata.get("execution", None) if metadata is not None else None,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
+        max_pending=metadata.get("max_pending", None) if metadata is not None else None,
     )
 
 
@@ -352,6 +407,8 @@ def _requirement_agent_factory(
         memory_manager=memory_manager,
         send_trajectory=metadata.get("send_trajectory", None) if metadata is not None else None,
         execution=metadata.get("execution", None) if metadata is not None else None,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
+        max_pending=metadata.get("max_pending", None) if metadata is not None else None,
     )
 
 
@@ -366,6 +423,8 @@ def _runnable_factory(
         runnable=runnable,
         agent_card=_create_agent_card(metadata or {}, runnable),
         memory_manager=memory_manager,
+        input_timeout=metadata.get("input_timeout", None) if metadata is not None else None,
+        max_pending=metadata.get("max_pending", None) if metadata is not None else None,
     )
 
 

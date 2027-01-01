@@ -380,6 +380,7 @@ RequirementAgent(
 #### Using a Custom `handler` for Human In the Loop Requirements
 
 By default, the approval process is done as a simple prompt in terminal.
+When the agent is served over a protocol that can ask the client, such as [A2A](/integrations/a2a), the client is asked instead.
 The framework provides a simple way to provide a custom implementation.
 
 <CodeGroup>
