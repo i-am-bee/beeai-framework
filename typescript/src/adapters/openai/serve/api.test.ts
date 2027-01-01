@@ -14,7 +14,7 @@ import { ReActAgent } from "@/agents/react/agent.js";
 import { RequirementAgent } from "@/agents/requirement/agent.js";
 import { ToolCallingAgent } from "@/agents/toolCalling/agent.js";
 import { ChatModel, ChatModelInput, ChatModelOutput } from "@/backend/chat.js";
-import { AssistantMessage } from "@/backend/message.js";
+import { AssistantMessage, Message } from "@/backend/message.js";
 import { GetRunContext } from "@/context.js";
 import { Emitter } from "@/emitter/emitter.js";
 import { UnconstrainedMemory } from "@/memory/unconstrainedMemory.js";
@@ -358,4 +358,129 @@ describe("OpenAI-compatible server input", () => {
     expect(response.status).toBe(500);
     expect(body.error).toContain("Unsupported content type: input_file");
   });
+});
+
+describe("OpenAI-compatible server requests", () => {
+  const PNG =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+  /** Serves `api` for one request and returns the messages the model received. */
+  async function post(API: typeof ChatCompletionAPI | typeof ResponsesAPI, body: object) {
+    const received: Message[] = [];
+    class RecordingModel extends ScriptedModel {
+      async _create(input: ChatModelInput, _ctx: GetRunContext<typeof this>) {
+        received.push(...input.messages);
+        return new ChatModelOutput([
+          new AssistantMessage([
+            {
+              type: "tool-call",
+              toolName: "final_answer",
+              toolCallId: "call-1",
+              input: { response: "done" },
+            },
+          ]),
+        ]);
+      }
+    }
+    const agent = new ToolCallingAgent({
+      llm: new RecordingModel(),
+      tools: [],
+      memory: new UnconstrainedMemory(),
+    });
+    vi.spyOn(agent, "clone").mockResolvedValue(agent);
+
+    const server = express()
+      .use(new API(async () => agent as unknown as AnyAgent).router)
+      .listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const path = API === ResponsesAPI ? "responses" : "chat/completions";
+      const response = await fetch(`http://127.0.0.1:${port}/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "agent", ...body }),
+      });
+      return { status: response.status, text: await response.text(), received };
+    } finally {
+      server.close();
+    }
+  }
+
+  it("passes content parts to the model (chat completions)", async () => {
+    const { status, text, received } = await post(ChatCompletionAPI, {
+      messages: [
+        { role: "developer", content: [{ type: "text", text: "Be brief." }] },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Describe these." },
+            { type: "image_url", image_url: { url: PNG, detail: "low" } },
+            { type: "image_url", image_url: { url: "https://example.com/a.png" } },
+            { type: "input_audio", input_audio: { data: "UklGRg==", format: "mp3" } },
+            {
+              type: "file",
+              file: { file_data: "data:application/pdf;base64,JVBERg==", filename: "a.pdf" },
+            },
+          ],
+        },
+        {
+          role: "assistant",
+          content: [{ type: "refusal", refusal: "No." }],
+          tool_calls: [
+            { id: "call-0", type: "function", function: { name: "lookup", arguments: "{}" } },
+          ],
+        },
+        { role: "tool", tool_call_id: "call-0", content: [{ type: "text", text: "found" }] },
+      ],
+    });
+    expect(status, text).toBe(200);
+
+    const byRole = (role: string) => received.filter((msg) => msg.role === role);
+    expect(byRole("system").map((msg) => msg.text)).toContain("Be brief.");
+    expect(byRole("user")[0].content).toEqual([
+      { type: "text", text: "Describe these." },
+      { type: "image", image: PNG, providerOptions: { openai: { imageDetail: "low" } } },
+      { type: "image", image: "https://example.com/a.png" },
+      { type: "file", data: "UklGRg==", mediaType: "audio/mpeg" },
+      {
+        type: "file",
+        data: "data:application/pdf;base64,JVBERg==",
+        mediaType: "application/pdf",
+        filename: "a.pdf",
+      },
+    ]);
+    expect(byRole("assistant")[0].text).toBe("No.");
+    expect(byRole("tool")[0].content).toMatchObject([{ output: { type: "text", value: "found" } }]);
+  });
+
+  it.each([ChatCompletionAPI, ResponsesAPI])("accepts requests over 100 KB (%o)", async (API) => {
+    const content = "a".repeat(200_000);
+    const messages = [{ role: "user", content }];
+    const { status, received } = await post(API, { messages, input: messages });
+    expect(status).toBe(200);
+    expect(received.some((msg) => msg.text === content)).toBe(true);
+  });
+
+  it.each([ChatCompletionAPI, ResponsesAPI])(
+    "checks the API key before the body (%o)",
+    async (API) => {
+      const factory = vi.fn();
+      const server = express().use(new API(factory, "secret").router).listen(0, "127.0.0.1");
+      onTestFinished(() => void server.close());
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const path = API === ResponsesAPI ? "responses" : "chat/completions";
+      const send = (key: string) =>
+        fetch(`http://127.0.0.1:${port}/${path}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${key}` },
+          body: "{ not json",
+        });
+
+      expect((await send("wrong")).status).toBe(401);
+      expect((await send("secret")).status).toBe(400);
+      expect(factory).not.toHaveBeenCalled();
+    },
+  );
 });

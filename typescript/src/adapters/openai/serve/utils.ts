@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ChatMessage } from "./types.js";
+import type { FilePart, ImagePart, TextPart } from "ai";
+import type { RequestHandler } from "express";
+import { isApiKeyValid } from "@/internals/helpers/auth.js";
+import { ChatMessage, ChatMessageContentPart } from "./types.js";
 import {
   Message,
   UserMessage,
@@ -12,22 +15,79 @@ import {
   ToolMessage,
 } from "@/backend/message.js";
 
+/** OpenAI clients inline pictures and whole conversations, which do not fit in the 100 KB that Express allows. */
+export const REQUEST_BODY_LIMIT = "50mb";
+
+/** Has to run before the body is parsed, so that a client without a valid key cannot send a large one. */
+export function requireApiKey(apiKey?: string): RequestHandler {
+  return (req, res, next) => {
+    if (isApiKeyValid(apiKey, req.headers.authorization, { stripBearerPrefix: true })) {
+      next();
+    } else {
+      res.status(401).json({ detail: "Missing or invalid API key" });
+    }
+  };
+}
+
+function convertTextPart(part: ChatMessageContentPart): TextPart {
+  if (part.type === "text") {
+    return { type: "text", text: part.text };
+  } else if (part.type === "refusal") {
+    return { type: "text", text: part.refusal };
+  }
+  throw new Error(`Unsupported content type: ${part.type}`);
+}
+
+function convertUserPart(part: ChatMessageContentPart): TextPart | ImagePart | FilePart {
+  if (part.type === "image_url") {
+    const { url, detail } = part.image_url;
+    return {
+      type: "image",
+      image: url,
+      ...(detail && { providerOptions: { openai: { imageDetail: detail } } }),
+    };
+  } else if (part.type === "input_audio") {
+    const { data, format } = part.input_audio;
+    return { type: "file", data, mediaType: format === "mp3" ? "audio/mpeg" : `audio/${format}` };
+  } else if (part.type === "file") {
+    const { file_data: data, filename } = part.file;
+    const mediaType = data?.match(/^data:([^;,]+)/)?.[1];
+    if (!data || !mediaType) {
+      throw new Error(
+        "Unsupported file: only files sent as a data URL in 'file_data' are accepted",
+      );
+    }
+    return { type: "file", data, mediaType, ...(filename && { filename }) };
+  }
+  return convertTextPart(part);
+}
+
+function convertContent<T>(
+  content: ChatMessage["content"],
+  convertPart: (part: ChatMessageContentPart) => T,
+): string | T[] {
+  return Array.isArray(content) ? content.map(convertPart) : (content ?? "");
+}
+
 export function openaiMessageToBeeAIMessage(msg: ChatMessage): Message {
-  if (msg.role === "system") {
-    return new SystemMessage(msg.content ?? "");
+  if (msg.role === "system" || msg.role === "developer") {
+    return new SystemMessage(convertContent(msg.content, convertTextPart));
   } else if (msg.role === "user") {
-    return new UserMessage(msg.content ?? "");
+    return new UserMessage(convertContent(msg.content, convertUserPart));
   } else if (msg.role === "tool") {
+    const content = Array.isArray(msg.content)
+      ? msg.content.map((part) => convertTextPart(part).text).join("")
+      : msg.content;
     // any cast to workaround ToolResultPart typings from different ai packages or BeeAI wrapper
     return new ToolMessage({
       type: "tool-result",
       toolCallId: msg.tool_call_id!,
       toolName: msg.name || "",
-      result: msg.content,
-      output: { type: "text", value: msg.content },
+      result: content,
+      output: { type: "text", value: content },
     } as any);
   } else if (msg.role === "assistant") {
-    const assistantMsg = new AssistantMessage(msg.content ?? "");
+    const assistantMsg = new AssistantMessage(convertContent(msg.content, convertTextPart));
     if (msg.tool_calls) {
       for (const call of msg.tool_calls) {
         let args = {};

@@ -3,9 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+export type ChatMessageContentPart =
+  | { type: "text"; text: string }
+  | { type: "refusal"; refusal: string }
+  | { type: "image_url"; image_url: { url: string; detail?: string | null } }
+  | { type: "input_audio"; input_audio: { data: string; format: string } }
+  | { type: "file"; file: { file_data?: string; file_id?: string; filename?: string } };
+
 export interface ChatMessage {
-  role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
+  role: "system" | "developer" | "user" | "assistant" | "tool";
+  content: string | ChatMessageContentPart[] | null;
   name?: string;
   tool_calls?: {
     id: string;
