@@ -1,6 +1,7 @@
 # Copyright 2025 © BeeAI a Series of LF Projects, LLC
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 from collections.abc import Iterable
 
 from beeai_framework.backend.chat import ChatModel
@@ -34,6 +35,7 @@ class SummarizeMemory(BaseMemory):
         self._messages: list[AnyMessage] = []
         self._model = model
         self._generation = 0
+        self._replacement_backup: list[AnyMessage] | None = None
 
     @property
     def messages(self) -> list[AnyMessage]:
@@ -63,15 +65,22 @@ class SummarizeMemory(BaseMemory):
 
     async def replace(self, messages: Iterable[AnyMessage]) -> None:
         """Replace the stored history. If summarizing the new messages fails, put the current ones back and re-raise."""
-        previous = self._messages.copy()
         new = list(messages)
+        # Overlapping replacements inherit the history that still needs rollback.
+        previous = (self._replacement_backup or []) + self._messages
         self.reset()
+        self._replacement_backup = previous
+        generation = self._generation
         try:
             await self.add_many(new)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             # Adding the messages back would call the model that just failed.
-            self._messages = previous + self._messages
+            if generation == self._generation:
+                self._messages = previous + self._messages
+                self._replacement_backup = None
             raise
+        if generation == self._generation:
+            self._replacement_backup = None
 
     async def _summarize_messages(self, messages: list[AnyMessage]) -> str:
         """Summarize a list of messages using the LLM."""
@@ -107,6 +116,7 @@ Summary:""".format("\n".join([_format_message(msg) for msg in messages]))
     def reset(self) -> None:
         """Clear all messages from memory."""
         self._messages.clear()
+        self._replacement_backup = None
         self._generation += 1
 
     async def clone(self) -> "SummarizeMemory":
