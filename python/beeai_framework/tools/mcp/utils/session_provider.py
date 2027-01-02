@@ -244,7 +244,7 @@ class MCPSessionProvider:
                     session = await self.session()
                     continue
                 try:
-                    await session.list_tools()
+                    await self._list_tools(session)
                 except Exception as error:
                     if retry or not is_recoverable_session_error(error, request_sent=False):
                         raise
@@ -256,6 +256,34 @@ class MCPSessionProvider:
                         self._tools_listed_generation = generation
                         return session
             return session
+
+    async def _list_tools(self, session: ClientSession) -> None:
+        """Refresh the tool cache, aborting if this session stops before the reply arrives."""
+        async with self._state_lock:
+            session_task = self._session_task
+            stopping = self._session_stopping
+
+        list_task = asyncio.create_task(session.list_tools())
+        stop_task = asyncio.create_task(stopping.wait())
+        waiters: set[asyncio.Task[Any]] = {list_task, stop_task}
+        if session_task is not None:
+            waiters.add(session_task)
+        try:
+            done, _pending = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+            if list_task in done:
+                await list_task
+                return
+            list_task.cancel()
+            await asyncio.gather(list_task, return_exceptions=True)
+            raise ConnectionError("Connection closed")
+        except asyncio.CancelledError:
+            list_task.cancel()
+            await asyncio.gather(list_task, return_exceptions=True)
+            raise
+        finally:
+            if not stop_task.done():
+                stop_task.cancel()
+                await asyncio.gather(stop_task, return_exceptions=True)
 
     async def _create(self) -> None:
         session: ClientSession | None = None
