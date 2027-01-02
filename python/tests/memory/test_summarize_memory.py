@@ -21,6 +21,7 @@ from beeai_framework.backend import (
 from beeai_framework.backend.constants import ProviderName
 from beeai_framework.backend.types import ChatModelInput
 from beeai_framework.context import RunContext
+from beeai_framework.errors import FrameworkError
 from beeai_framework.memory.summarize_memory import SummarizeMemory
 from tests.agents._scripted import ScriptedChatModel, weather_tool
 
@@ -278,3 +279,72 @@ async def test_empty_batch_preserves_memory_without_resummarizing() -> None:
     assert memory.messages == [previous]
     assert memory.messages[0] is previous
     assert len(model.prompts) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("failure", ["cancel", "error"])
+@pytest.mark.parametrize("intervening", ["none", "reset", "replace"])
+async def test_failed_replace_respects_newer_reset_or_replace(failure: str, intervening: str) -> None:
+    class FailingModel(_PausingSummaryModel):
+        async def _create(self, input: ChatModelInput, run: RunContext) -> ChatModelOutput:
+            result = await super()._create(input, run)
+            if "slow-note" in input.messages[-1].text:
+                raise ValueError("summary failed")
+            return result
+
+    model = FailingModel()
+    memory = SummarizeMemory(model)
+    await memory.add(UserMessage("original"))
+    original = memory.messages.copy()
+    pending = asyncio.create_task(memory.replace([UserMessage("slow-note")]))
+    try:
+        await asyncio.wait_for(model.started.wait(), timeout=5)
+        if intervening == "reset":
+            memory.reset()
+        elif intervening == "replace":
+            await memory.replace([UserMessage("newer")])
+        expected = original if intervening == "none" else memory.messages.copy()
+        if failure == "cancel":
+            pending.cancel()
+        else:
+            model.release.set()
+        with pytest.raises(asyncio.CancelledError if failure == "cancel" else FrameworkError):
+            await pending
+        assert memory.messages == expected
+    finally:
+        model.release.set()
+        if not pending.done():
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+@pytest.mark.parametrize("first_cancelled", [False, True])
+async def test_overlapping_failed_replacements_restore_original(first_cancelled: bool) -> None:
+    model = _PausingSummaryModel()
+    memory = SummarizeMemory(model)
+    await memory.add(UserMessage("original"))
+    original = memory.messages.copy()
+    first = asyncio.create_task(memory.replace([UserMessage("slow-note first")]))
+    second = None
+    try:
+        await asyncio.wait_for(model.started.wait(), timeout=5)
+        model.started.clear()
+        second = asyncio.create_task(memory.replace([UserMessage("slow-note second")]))
+        await asyncio.wait_for(model.started.wait(), timeout=5)
+        tasks = (first, second) if first_cancelled else (second, first)
+        for task in tasks:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert memory.messages == original
+    finally:
+        model.release.set()
+        for task in (first, second):
+            if task is not None and not task.done():
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
