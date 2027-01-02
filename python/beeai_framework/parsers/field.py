@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Callable
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, get_origin
 
 from pydantic import BaseModel, RootModel, field_validator
 
@@ -66,7 +66,7 @@ class ParserField(Generic[T]):
                 new_value = handler(v)
                 return new_value if new_value is not None else v
 
-        as_json = target_type in (list, dict)
+        as_json = (get_origin(target_type) or target_type) in (list, dict)
         return ParserField(
             CustomModel, as_json=as_json, default=CustomModel.model_validate(default) if default is not None else None
         )
