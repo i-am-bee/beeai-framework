@@ -53,6 +53,36 @@ Unit Tests
 
 @pytest.mark.asyncio
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    ("target_type", "value", "expected"),
+    [
+        (list[str], '["one", "two"]', ["one", "two"]),
+        (dict[str, int], '{"count": 2}', {"count": 2}),
+        (list[str], '["one", 2]', None),
+        (dict[str, int], '{"count": "invalid"}', None),
+    ],
+)
+async def test_typed_collection_result(target_type: type, value: str, expected: object) -> None:
+    parser = LinePrefixParser(
+        {
+            "result": LinePrefixParserNode(
+                prefix="Result:", field=ParserField.from_type(target_type), is_start=True, is_end=True
+            )
+        }
+    )
+    for chunk in split_string(f"Result: {value}", size=3, overlap=0):
+        await parser.add(chunk)
+
+    if expected is None:
+        with pytest.raises(LinePrefixParserError) as exc:
+            await parser.end()
+        assert exc.value.reason == LinePrefixParserError.Reason.InvalidSchema
+    else:
+        assert await parser.end() == {"result": expected}
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
 @pytest.mark.parametrize("chunk_size", [1, 5, 20, 50, 100, 1000])
 async def test_handles_arbitrary_chunk_size(chunk_size: int) -> None:
     class ToolNames(StrEnum):
