@@ -845,6 +845,71 @@ async def test_concurrent_reconnects_share_one_new_session() -> None:
             await asyncio.wait_for(provider._session_task, timeout=5)
 
 
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_hung_tool_list_refresh_does_not_block_later_calls() -> None:
+    """A tools/list that never returns after reconnect must not pin every later caller."""
+    from beeai_framework.tools.mcp.utils.session_provider import MCPSessionProvider
+
+    def transport_factory() -> Any:
+        @asynccontextmanager
+        async def transport() -> AsyncIterator[MessageStream]:
+            server = list_tools_server("hung-tool-list", lambda _: _list_echo_tool())
+            async with create_client_server_memory_streams() as (client_streams, server_streams):
+                task = asyncio.create_task(server.run(*server_streams, server.create_initialization_options()))
+                try:
+                    yield client_streams
+                finally:
+                    if not task.done():
+                        task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
+        return transport()
+
+    provider = MCPSessionProvider(transport_factory)
+    first = await provider.session()
+    provider.mark_tools_listed(first)
+    refreshed = await provider.reconnect(first)
+
+    started = asyncio.Event()
+
+    async def hang_list_tools(*_args: Any, **_kwargs: Any) -> ListToolsResult:
+        started.set()
+        await asyncio.Future()
+        raise AssertionError("unreachable")
+
+    refreshed.list_tools = hang_list_tools  # type: ignore[method-assign]
+
+    first_refresh = asyncio.create_task(provider.ensure_tools_listed(refreshed))
+    await started.wait()
+    second_refresh = asyncio.create_task(provider.ensure_tools_listed(refreshed))
+    await asyncio.sleep(0)
+
+    session_task = provider._session_task
+    provider._session_stopping.set()
+    if session_task is not None:
+        await asyncio.wait_for(session_task, timeout=5)
+
+    try:
+        done, pending = await asyncio.wait({first_refresh, second_refresh}, timeout=2)
+        assert not pending
+        for task in done:
+            if not task.cancelled():
+                _ = task.exception()
+
+        later = await asyncio.wait_for(provider.ensure_tools_listed(await provider.session()), timeout=2)
+        assert later is provider._session
+    finally:
+        unfinished = [first_refresh, second_refresh]
+        for task in unfinished:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*unfinished, return_exceptions=True)
+        provider.destroy()
+        if provider._session_task is not None:
+            await asyncio.wait_for(provider._session_task, timeout=5)
+
+
 async def _list_echo_tool() -> ListToolsResult:
     return ListToolsResult(tools=[tool_info(name="echo", inputSchema={"type": "object"})])
 
