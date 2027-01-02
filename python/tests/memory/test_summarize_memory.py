@@ -21,6 +21,7 @@ from beeai_framework.backend import (
 from beeai_framework.backend.constants import ProviderName
 from beeai_framework.backend.types import ChatModelInput
 from beeai_framework.context import RunContext
+from beeai_framework.memory.errors import ResourceError
 from beeai_framework.memory.summarize_memory import SummarizeMemory
 from tests.agents._scripted import ScriptedChatModel, weather_tool
 
@@ -155,6 +156,46 @@ async def test_add_replaces_messages_with_summary() -> None:
     assert len(memory.messages) == 1
     assert isinstance(memory.messages[0], SystemMessage)
     assert memory.messages[0].text == "the summary"
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_blank_summary_preserves_previous_summary() -> None:
+    model = _StubSummaryModel("meaningful summary")
+    memory = SummarizeMemory(model)
+    await memory.add(UserMessage("first"))
+    previous = memory.messages[0]
+    model._summary = " \n\t"
+
+    with pytest.raises(ResourceError):
+        await memory.add(UserMessage("second"))
+
+    assert memory.messages == [previous]
+    assert memory.messages[0] is previous
+
+
+@pytest.mark.asyncio
+@pytest.mark.unit
+async def test_reset_discards_pending_blank_replacement() -> None:
+    class PausingBlankModel(_StubSummaryModel):
+        async def _create(self, input: ChatModelInput, run: RunContext) -> ChatModelOutput:
+            started.set()
+            await release.wait()
+            return ChatModelOutput(output=[AssistantMessage(" \n")])
+
+    started, release = asyncio.Event(), asyncio.Event()
+    memory = SummarizeMemory(_StubSummaryModel("previous summary"))
+    await memory.add(UserMessage("first"))
+    memory._model = PausingBlankModel()
+    pending = asyncio.create_task(memory.replace([UserMessage("second")]))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        memory.reset()
+    finally:
+        release.set()
+        await pending
+
+    assert memory.messages == []
 
 
 @pytest.mark.asyncio
