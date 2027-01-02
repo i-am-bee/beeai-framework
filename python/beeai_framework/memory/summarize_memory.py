@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from beeai_framework.backend.chat import ChatModel
 from beeai_framework.backend.message import AnyMessage, AssistantMessage, SystemMessage, ToolMessage, UserMessage
 from beeai_framework.memory.base_memory import BaseMemory
+from beeai_framework.memory.errors import ResourceError
 from beeai_framework.utils.strings import to_json
 
 
@@ -57,6 +58,8 @@ class SummarizeMemory(BaseMemory):
             if generation != self._generation:
                 return
             if previous is self._messages:
+                if not summary.strip():
+                    raise ResourceError("The summarizer returned an empty summary.")
                 self._messages = [SystemMessage(summary)]
                 return
             # Another write or a deletion replaced the history. Retry with the current one.
